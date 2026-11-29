@@ -279,6 +279,12 @@ abstract class AppSettingProps with _$AppSettingProps {
     /// Every card this build has offered, so a card a later build adds shows
     /// up once among the user's own, and a card the user removed stays gone.
     @Default([]) List<String> seenDashboardWidgets,
+
+    /// Every lane of the SLOTHIVE desk met so far, by proxy user, with its
+    /// name; the ones the desk listed when last asked; and its switch then.
+    @Default({}) Map<String, String> slothiveLanes,
+    List<String>? slothiveListed,
+    @Default(true) bool slothiveOn,
     @Default(true) bool showNotificationStopAction,
     @Default(false) bool autoLaunch,
     @Default(false) bool silentLaunch,

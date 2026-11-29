@@ -99,6 +99,7 @@ abstract class Metadata with _$Metadata {
     DnsMode? dnsMode,
     @Default('') String process,
     @Default('') String processPath,
+    @Default('') String inboundUser,
     @Default('') String remoteDestination,
     @Default([]) List<String> sourceGeoIP,
     @Default([]) List<String> destinationGeoIP,

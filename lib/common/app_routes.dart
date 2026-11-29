@@ -139,9 +139,8 @@ extension AppRoutesExt on PatchClashConfig {
   Map<String, List<String>> get siteRequest => {
     for (final MapEntry(key: site, value: matchers) in slothSites.entries)
       if (slothAppRoutes.containsKey(site)) site: matchers,
-    for (final service in SlothiveService.values)
-      if (slothAppRoutes.containsKey(service.key))
-        service.key: [service.matcher],
+    for (final key in slothAppRoutes.keys)
+      if (slothiveMatcherOf(key) case final matcher?) key: [matcher],
   };
 
   /// Routes [site] by [matchers], replacing what it was made of before.

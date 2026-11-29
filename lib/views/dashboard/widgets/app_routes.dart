@@ -13,6 +13,7 @@ import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/app_exits.dart';
 import 'package:fl_clash/providers/app_route_activity.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/slothive.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
@@ -184,7 +185,8 @@ class _AppRoutesCardState extends ConsumerState<AppRoutesCard> {
     final labels = {
       for (final package in ref.watch(packagesProvider))
         package.packageName: package.label,
-      for (final service in SlothiveService.values) service.key: service.label,
+      for (final lane in ref.watch(slothiveLanesProvider))
+        lane.key: '$slothiveName · ${lane.name}',
     };
     final reachable = _reachable(ref.watch(groupsProvider));
     final exits = ref.watch(appExitsProvider).value ?? const {};
@@ -710,7 +712,7 @@ class _AppsPageState extends ConsumerState<_AppsPage> {
         groups != null &&
         query.matches([
           slothiveName,
-          for (final service in SlothiveService.values) service.label,
+          for (final lane in ref.watch(slothiveLanesProvider)) lane.name,
         ]);
     return Scaffold(
       title: appLocalizations.appRoutesChoose,
@@ -856,17 +858,21 @@ class _AppsPageState extends ConsumerState<_AppsPage> {
   }
 }
 
-class _SlothiveItem extends StatelessWidget {
+class _SlothiveItem extends ConsumerWidget {
   const _SlothiveItem({required this.routes});
 
   final Map<String, String> routes;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lanes = ref.watch(slothiveLanesProvider);
+    final on = ref.watch(
+      appSettingProvider.select((state) => state.slothiveOn),
+    );
     final routed = [
-      for (final service in SlothiveService.values)
-        if (routes[service.key] case final target?)
-          '${service.name} · ${_targetLabel(context, target)}',
+      for (final lane in lanes)
+        if (routes[lane.key] case final target?)
+          '${lane.name} · ${_targetLabel(context, target)}',
     ];
     return DecorationListItem(
       leading: const PackageIcon(
@@ -875,7 +881,9 @@ class _SlothiveItem extends StatelessWidget {
       ),
       title: const Text(slothiveName),
       subtitle: Text(
-        routed.isEmpty
+        !on
+            ? context.appLocalizations.slothiveLanesOff
+            : routed.isEmpty
             ? context.appLocalizations.slothiveDesc
             : routed.join(' / '),
         maxLines: 1,
@@ -887,19 +895,7 @@ class _SlothiveItem extends StatelessWidget {
         color: context.colorScheme.onSurfaceVariant,
       ),
       onPressed: () => unawaited(
-        showInSheet<void>(
-          context,
-          builder: (_) => _ProgramsPage(
-            group: ProgramGroup(
-              name: slothiveName,
-              icon: null,
-              programs: [
-                for (final service in SlothiveService.values)
-                  slothivePackage(service, service.name),
-              ],
-            ),
-          ),
-        ),
+        showInSheet<void>(context, builder: (_) => const _SlothivePage()),
       ),
     );
   }
@@ -962,6 +958,84 @@ class _GroupItem extends ConsumerWidget {
         color: context.colorScheme.onSurfaceVariant,
       ),
       onPressed: () => _open(context, ref),
+    );
+  }
+}
+
+/// The desk's lanes as it lists them now; one it dropped is dimmed and can be
+/// removed, its route kept until then.
+class _SlothivePage extends ConsumerWidget {
+  const _SlothivePage();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appLocalizations = context.appLocalizations;
+    final lanes = ref.watch(slothiveLanesProvider);
+    final (:routes, :picks) = ref.watch(
+      patchClashConfigProvider.select(
+        (state) => (routes: state.slothAppRoutes, picks: state.slothAppPicks),
+      ),
+    );
+    final reachable = _reachable(ref.watch(groupsProvider));
+    return Scaffold(
+      title: slothiveName,
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: SizedBox(height: context.contentTopPadding),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + context.bottomInset),
+            sliver: SliverPrismList(
+              itemCount: lanes.length,
+              itemBuilder: (_, index) {
+                final lane = lanes[index];
+                final target = routes[lane.key];
+                final gone = lane.state == SlothiveLaneState.gone;
+                return ItemPositionProvider(
+                  key: ValueKey(lane.key),
+                  position: ItemPosition.get(index, lanes.length),
+                  child: Opacity(
+                    opacity: gone ? 0.5 : 1,
+                    child: _AppItem(
+                      package: lane.package,
+                      label: '$slothiveName · ${lane.name}',
+                      target: target,
+                      detail: switch (lane.state) {
+                        SlothiveLaneState.listed => null,
+                        SlothiveLaneState.found =>
+                          appLocalizations.slothiveLaneFound,
+                        SlothiveLaneState.gone =>
+                          appLocalizations.slothiveLaneGone,
+                      },
+                      missing:
+                          target != null &&
+                          _missing(
+                            target,
+                            reachable,
+                            picks[lane.key] ?? const [],
+                          ),
+                      onRemove: !gone || lane.user == null
+                          ? null
+                          : () {
+                              ref
+                                  .read(patchClashConfigProvider.notifier)
+                                  .update(
+                                    (state) =>
+                                        state.withAppRoute(lane.key, null),
+                                  );
+                              ref
+                                  .read(slothiveDeskProvider.notifier)
+                                  .forget(lane.user!);
+                            },
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1051,11 +1125,17 @@ class _AppItem extends StatelessWidget {
     required this.target,
     required this.missing,
     this.detail,
+    this.label,
+    this.onRemove,
   });
 
   final Package package;
   final String? target;
   final bool missing;
+
+  /// The name the app's own page goes by, when the row's is shorter.
+  final String? label;
+  final VoidCallback? onRemove;
 
   /// The executable, which tells apart programs of one app with like names.
   final String? detail;
@@ -1079,13 +1159,19 @@ class _AppItem extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: _targetColor(context, target, missing)),
             ),
-      trailing: GlyphIcon(
-        AppGlyphs.chevronForward,
-        size: 18,
-        color: context.colorScheme.onSurfaceVariant,
-      ),
+      trailing: onRemove == null
+          ? GlyphIcon(
+              AppGlyphs.chevronForward,
+              size: 18,
+              color: context.colorScheme.onSurfaceVariant,
+            )
+          : DashboardIconButton(
+              glyph: AppGlyphs.close,
+              tooltip: context.appLocalizations.remove,
+              onPressed: onRemove,
+            ),
       onPressed: () =>
-          _showTargets(context, package.packageName, package.label),
+          _showTargets(context, package.packageName, label ?? package.label),
     );
   }
 }

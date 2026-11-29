@@ -2161,6 +2161,13 @@ class MessageLookup extends MessageLookupByLibrary {
       "Each service of the desk",
     ),
     "slothiveEntrance": MessageLookupByLibrary.simpleMessage("Desk entrance"),
+    "slothiveLaneFound": MessageLookupByLibrary.simpleMessage("Found at work"),
+    "slothiveLaneGone": MessageLookupByLibrary.simpleMessage(
+      "Dropped by the desk",
+    ),
+    "slothiveLanesOff": MessageLookupByLibrary.simpleMessage(
+      "The desk is not splitting its traffic",
+    ),
     "slothiveMailFetch": MessageLookupByLibrary.simpleMessage("Receiving mail"),
     "slothiveMailSend": MessageLookupByLibrary.simpleMessage("Sending mail"),
     "slothiveMarket": MessageLookupByLibrary.simpleMessage("Market data"),

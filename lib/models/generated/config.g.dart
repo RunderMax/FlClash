@@ -31,6 +31,15 @@ _AppSettingProps _$AppSettingPropsFromJson(
           ?.map((e) => e as String)
           .toList() ??
       const [],
+  slothiveLanes:
+      (json['slothiveLanes'] as Map<String, dynamic>?)?.map(
+        (k, e) => MapEntry(k, e as String),
+      ) ??
+      const {},
+  slothiveListed: (json['slothiveListed'] as List<dynamic>?)
+      ?.map((e) => e as String)
+      .toList(),
+  slothiveOn: json['slothiveOn'] as bool? ?? true,
   showNotificationStopAction:
       json['showNotificationStopAction'] as bool? ?? true,
   autoLaunch: json['autoLaunch'] as bool? ?? false,
@@ -116,6 +125,9 @@ Map<String, dynamic> _$AppSettingPropsToJson(_AppSettingProps instance) =>
       'pickSort': _$PickSortEnumMap[instance.pickSort]!,
       'secureWindow': instance.secureWindow,
       'seenDashboardWidgets': instance.seenDashboardWidgets,
+      'slothiveLanes': instance.slothiveLanes,
+      'slothiveListed': instance.slothiveListed,
+      'slothiveOn': instance.slothiveOn,
       'showNotificationStopAction': instance.showNotificationStopAction,
       'autoLaunch': instance.autoLaunch,
       'silentLaunch': instance.silentLaunch,

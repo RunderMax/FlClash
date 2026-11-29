@@ -2338,6 +2338,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "slothiveEntrance": MessageLookupByLibrary.simpleMessage(
       "Entrée du bureau",
     ),
+    "slothiveLaneFound": MessageLookupByLibrary.simpleMessage("Repérée"),
+    "slothiveLaneGone": MessageLookupByLibrary.simpleMessage(
+      "Retirée par le bureau",
+    ),
+    "slothiveLanesOff": MessageLookupByLibrary.simpleMessage(
+      "Le bureau ne répartit pas son trafic",
+    ),
     "slothiveMailFetch": MessageLookupByLibrary.simpleMessage(
       "Réception de courriel",
     ),

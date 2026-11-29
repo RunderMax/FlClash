@@ -2336,6 +2336,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "slothiveEntrance": MessageLookupByLibrary.simpleMessage(
       "Entrada del panel",
     ),
+    "slothiveLaneFound": MessageLookupByLibrary.simpleMessage("Detectada"),
+    "slothiveLaneGone": MessageLookupByLibrary.simpleMessage(
+      "Retirada por el escritorio",
+    ),
+    "slothiveLanesOff": MessageLookupByLibrary.simpleMessage(
+      "El escritorio no reparte su tráfico",
+    ),
     "slothiveMailFetch": MessageLookupByLibrary.simpleMessage(
       "Recepción de correo",
     ),
