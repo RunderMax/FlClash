@@ -109,20 +109,31 @@ class SlothiveDesk extends _$SlothiveDesk {
   }
 }
 
+const _inUser = 'IN-USER,';
+
 Map<String, String> get _builtIn => {
   for (final service in SlothiveService.values)
     if (service != SlothiveService.entrance)
-      service.matcher.substring('IN-USER,'.length): service.name,
+      service.matcher.substring(_inUser.length): service.name,
 };
 
 @riverpod
 List<SlothiveLane> slothiveLanes(Ref ref) {
   final setting = ref.watch(appSettingProvider);
+  final builtIn = _builtIn;
+  // A lane with a route is never lost from sight, whatever else forgot it.
+  final routed = <String, String>{};
+  for (final key in ref.watch(patchClashConfigProvider).slothAppRoutes.keys) {
+    final matcher = slothiveMatcherOf(key);
+    if (matcher == null || !matcher.startsWith(_inUser)) continue;
+    final user = matcher.substring(_inUser.length);
+    routed[user] = builtIn[user] ?? user.substring(slothivePrefix.length);
+  }
   final lanes = mergeSlothiveLanes(
-    known: setting.slothiveLanes,
+    known: {...routed, ...setting.slothiveLanes},
     listed: setting.slothiveListed,
     seen: ref.watch(slothiveSeenProvider),
-    builtIn: _builtIn,
+    builtIn: builtIn,
   );
   return [
     SlothiveLane(
