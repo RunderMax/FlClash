@@ -1809,6 +1809,11 @@ class MessageLookup extends MessageLookupByLibrary {
     "sliders": MessageLookupByLibrary.simpleMessage("슬라이더"),
     "slothiveDesc": MessageLookupByLibrary.simpleMessage("데스크의 각 서비스"),
     "slothiveEntrance": MessageLookupByLibrary.simpleMessage("데스크 입구"),
+    "slothiveLaneFound": MessageLookupByLibrary.simpleMessage("새로 발견됨"),
+    "slothiveLaneGone": MessageLookupByLibrary.simpleMessage("데스크에서 제거됨"),
+    "slothiveLanesOff": MessageLookupByLibrary.simpleMessage(
+      "데스크의 분기 전송이 꺼져 있음",
+    ),
     "slothiveMailFetch": MessageLookupByLibrary.simpleMessage("메일 받기"),
     "slothiveMailSend": MessageLookupByLibrary.simpleMessage("메일 보내기"),
     "slothiveMarket": MessageLookupByLibrary.simpleMessage("시세 데이터"),

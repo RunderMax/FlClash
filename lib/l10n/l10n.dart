@@ -9692,6 +9692,36 @@ class AppLocalizations {
     );
   }
 
+  /// `Found at work`
+  String get slothiveLaneFound {
+    return Intl.message(
+      'Found at work',
+      name: 'slothiveLaneFound',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Dropped by the desk`
+  String get slothiveLaneGone {
+    return Intl.message(
+      'Dropped by the desk',
+      name: 'slothiveLaneGone',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `The desk is not splitting its traffic`
+  String get slothiveLanesOff {
+    return Intl.message(
+      'The desk is not splitting its traffic',
+      name: 'slothiveLanesOff',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Many sites use this, so it is left off`
   String get siteLookupShared {
     return Intl.message(

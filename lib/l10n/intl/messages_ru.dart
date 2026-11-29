@@ -2269,6 +2269,13 @@ class MessageLookup extends MessageLookupByLibrary {
     "sliders": MessageLookupByLibrary.simpleMessage("Ползунки"),
     "slothiveDesc": MessageLookupByLibrary.simpleMessage("Службы панели"),
     "slothiveEntrance": MessageLookupByLibrary.simpleMessage("Вход в панель"),
+    "slothiveLaneFound": MessageLookupByLibrary.simpleMessage("Обнаружена"),
+    "slothiveLaneGone": MessageLookupByLibrary.simpleMessage(
+      "Убрана на стороне стола",
+    ),
+    "slothiveLanesOff": MessageLookupByLibrary.simpleMessage(
+      "Разделение трафика на столе выключено",
+    ),
     "slothiveMailFetch": MessageLookupByLibrary.simpleMessage(
       "Получение почты",
     ),

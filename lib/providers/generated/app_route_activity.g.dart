@@ -8,15 +8,12 @@ part of '../app_route_activity.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Kept for a while after an app's last connection, most recent first.
 
 @ProviderFor(ProxiedApps)
 final proxiedAppsProvider = ProxiedAppsProvider._();
 
-/// Kept for a while after an app's last connection, most recent first.
 final class ProxiedAppsProvider
     extends $NotifierProvider<ProxiedApps, List<String>> {
-  /// Kept for a while after an app's last connection, most recent first.
   ProxiedAppsProvider._()
     : super(
         from: null,
@@ -44,9 +41,7 @@ final class ProxiedAppsProvider
   }
 }
 
-String _$proxiedAppsHash() => r'd3bbc2a777a638f1b5eb08623bbe00da5af0eef0';
-
-/// Kept for a while after an app's last connection, most recent first.
+String _$proxiedAppsHash() => r'4e10aa497ed84ceba54bdb482349b877ef23e8f7';
 
 abstract class _$ProxiedApps extends $Notifier<List<String>> {
   List<String> build();
