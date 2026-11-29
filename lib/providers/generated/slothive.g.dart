@@ -156,4 +156,4 @@ final class SlothiveLanesProvider
   }
 }
 
-String _$slothiveLanesHash() => r'eaac9d6e8ff2fabde83cd0a64b5cf1223804a8c2';
+String _$slothiveLanesHash() => r'e2deda931f094bd5aa5481f9edc0c1ef492ff062';

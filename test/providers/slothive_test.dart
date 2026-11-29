@@ -86,4 +86,29 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(lanes().last, '@SLOTHIVE new:gone');
   });
+
+  test(
+    'a lane with a route stays, dimmed, though the desk never named it',
+    () async {
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update(
+            (state) => state.copyWith(
+              slothAppRoutes: {
+                SlothiveService.otherAi.key: 'DIRECT',
+                '@Site': 'DIRECT',
+              },
+            ),
+          );
+      final desk = container.read(slothiveDeskProvider.notifier);
+      desk.ask = () async => (on: true, lanes: {'slothive-chatgpt': 'ChatGPT'});
+      await desk.refresh();
+
+      expect(lanes(), [
+        '${SlothiveService.entrance.key}:listed',
+        '${SlothiveService.chatGpt.key}:listed',
+        '${SlothiveService.otherAi.key}:gone',
+      ]);
+    },
+  );
 }
