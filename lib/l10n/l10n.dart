@@ -7663,8 +7663,7 @@ class AppLocalizations {
   String customImportDroppedSubRules(num count, Object label) {
     return Intl.plural(
       count,
-      one:
-          '1 SUB-RULE rule was dropped, since custom profiles do not support sub-rules',
+      one: '1 SUB-RULE rule was dropped, since custom profiles do not support sub-rules',
       other:
           '$label SUB-RULE rules were dropped, since custom profiles do not support sub-rules',
       name: 'customImportDroppedSubRules',
@@ -9936,10 +9935,10 @@ class AppLocalizations {
     );
   }
 
-  /// `Use the main line; on failure take the backups in turn, then return`
+  /// `Use the main line; when it fails or stays slow take a backup, then return`
   String get autoSwitchDesc {
     return Intl.message(
-      'Use the main line; on failure take the backups in turn, then return',
+      'Use the main line; when it fails or stays slow take a backup, then return',
       name: 'autoSwitchDesc',
       desc: '',
       args: [],

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -37,6 +38,23 @@ func members(list ...stubMember) []constant.Proxy {
 	return proxies
 }
 
+// pickWith states the health the members' own fields imply: the one in use
+// has been bad for downFor, and the rest have stayed up as steady says.
+func pickWith(members []constant.Proxy, url, current string, downFor time.Duration, steady map[string]time.Duration, floor purityLevel) string {
+	health := map[string]memberHealth{}
+	for _, member := range members {
+		state := memberHealth{alive: member.AliveForTestUrl(url)}
+		state.slow = state.alive && member.LastDelayForTestUrl(url) >= slowDelay
+		if state.ok() {
+			state.okFor = steady[member.Name()]
+		} else if member.Name() == current {
+			state.badFor = downFor
+		}
+		health[member.Name()] = state
+	}
+	return nextPick(members, url, current, health, floor, func(string) bool { return false })
+}
+
 func useCountries(t *testing.T, countries map[string]string) {
 	t.Helper()
 	previous := countryOf
@@ -56,10 +74,10 @@ func TestNextPickStartsOnTheFirstCleanLiveMember(t *testing.T) {
 		stubMember{name: "dead", delay: 10, dead: true},
 	)
 
-	if got := nextPick(group, "", "", 0, nil, purityGood); got != "slow" {
+	if got := pickWith(group, "", "", 0, nil, purityGood); got != "slow" {
 		t.Errorf("picked %q, want the first clean one, the main line", got)
 	}
-	if got := nextPick(members(stubMember{name: "dc"}), "", "", 0, nil, purityGood); got != "" {
+	if got := pickWith(members(stubMember{name: "dc"}), "", "", 0, nil, purityGood); got != "" {
 		t.Errorf("picked %q, want the choice left to url-test", got)
 	}
 }
@@ -71,14 +89,14 @@ func TestNextPickKeepsTheOneInUseThroughABriefOutage(t *testing.T) {
 	test.know("b", "2.2.2.2", time.Minute, ipVerdict{Type: "residential"})
 
 	slow := members(stubMember{name: "a", delay: 900}, stubMember{name: "b", delay: 10})
-	if got := nextPick(slow, "", "a", 0, nil, purityGood); got != "a" {
+	if got := pickWith(slow, "", "a", 0, nil, purityGood); got != "a" {
 		t.Errorf("picked %q, want the one in use kept however slow", got)
 	}
 	dead := members(stubMember{name: "a", dead: true}, stubMember{name: "b", delay: 10})
-	if got := nextPick(dead, "", "a", leaveDeadAfter-time.Second, nil, purityGood); got != "a" {
+	if got := pickWith(dead, "", "a", leaveDeadAfter-time.Second, nil, purityGood); got != "a" {
 		t.Errorf("picked %q, want no move on a brief outage", got)
 	}
-	if got := nextPick(dead, "", "a", leaveDeadAfter, nil, purityGood); got != "b" {
+	if got := pickWith(dead, "", "a", leaveDeadAfter, nil, purityGood); got != "b" {
 		t.Errorf("picked %q, want the move once it stayed dead", got)
 	}
 }
@@ -94,18 +112,18 @@ func TestNextPickMovesOnlyWithinTheCountry(t *testing.T) {
 	down := stubMember{name: "a", dead: true}
 
 	all := members(down, stubMember{name: "same", delay: 500}, stubMember{name: "us", delay: 50}, stubMember{name: "jp", delay: 5})
-	if got := nextPick(all, "", "a", leaveDeadAfter, nil, purityGood); got != "same" {
+	if got := pickWith(all, "", "a", leaveDeadAfter, nil, purityGood); got != "same" {
 		t.Errorf("picked %q, want the member on the same address first", got)
 	}
 	abroad := members(down, stubMember{name: "us", delay: 50}, stubMember{name: "jp", delay: 5}, stubMember{name: "dc", delay: 1})
-	if got := nextPick(abroad, "", "a", leaveDeadAfter, nil, purityGood); got != "us" {
+	if got := pickWith(abroad, "", "a", leaveDeadAfter, nil, purityGood); got != "us" {
 		t.Errorf("picked %q, want the clean member in the same country", got)
 	}
-	if got := nextPick(members(down, stubMember{name: "jp", delay: 5}), "", "a", leaveDeadAfter, nil, purityGood); got != "a" {
+	if got := pickWith(members(down, stubMember{name: "jp", delay: 5}), "", "a", leaveDeadAfter, nil, purityGood); got != "a" {
 		t.Errorf("picked %q, want it to stay with none in the country", got)
 	}
 	unclean := members(stubMember{name: "dc", delay: 1}, stubMember{name: "us", delay: 50})
-	if got := nextPick(unclean, "", "dc", 0, nil, purityGood); got != "us" {
+	if got := pickWith(unclean, "", "dc", 0, nil, purityGood); got != "us" {
 		t.Errorf("picked %q, want the unclean member left at once", got)
 	}
 }
@@ -119,11 +137,11 @@ func TestNextPickTakesTheStandInsInTheirOrder(t *testing.T) {
 	group := members(
 		stubMember{name: "main", dead: true},
 		stubMember{name: "b1", dead: true},
-		stubMember{name: "b2", delay: 900},
+		stubMember{name: "b2", delay: 800},
 		stubMember{name: "b3", delay: 10},
 	)
 
-	if got := nextPick(group, "", "main", leaveDeadAfter, nil, purityGood); got != "b2" {
+	if got := pickWith(group, "", "main", leaveDeadAfter, nil, purityGood); got != "b2" {
 		t.Errorf("picked %q, want the first stand-in that is up, however slow", got)
 	}
 }
@@ -138,16 +156,16 @@ func TestNextPickReturnsToAnEarlierLineOnceItHasStayedUp(t *testing.T) {
 	group := members(stubMember{name: "abroad"}, stubMember{name: "main"}, stubMember{name: "b1"}, stubMember{name: "b2"})
 	long := returnAfter
 
-	if got := nextPick(group, "", "b2", 0, map[string]time.Duration{"main": long - time.Second, "b1": time.Minute}, purityGood); got != "b2" {
+	if got := pickWith(group, "", "b2", 0, map[string]time.Duration{"main": long - time.Second, "b1": time.Minute}, purityGood); got != "b2" {
 		t.Errorf("picked %q, want no return to a line only just back", got)
 	}
-	if got := nextPick(group, "", "b2", 0, map[string]time.Duration{"main": time.Minute, "b1": long}, purityGood); got != "b1" {
+	if got := pickWith(group, "", "b2", 0, map[string]time.Duration{"main": time.Minute, "b1": long}, purityGood); got != "b1" {
 		t.Errorf("picked %q, want the earliest line that has stayed up", got)
 	}
-	if got := nextPick(group, "", "b2", 0, map[string]time.Duration{"abroad": long, "main": long, "b1": long}, purityGood); got != "main" {
+	if got := pickWith(group, "", "b2", 0, map[string]time.Duration{"abroad": long, "main": long, "b1": long}, purityGood); got != "main" {
 		t.Errorf("picked %q, want the main line, not one abroad", got)
 	}
-	if got := nextPick(group, "", "main", 0, map[string]time.Duration{"b1": long, "b2": long}, purityGood); got != "main" {
+	if got := pickWith(group, "", "main", 0, map[string]time.Duration{"b1": long, "b2": long}, purityGood); got != "main" {
 		t.Errorf("picked %q, want the main line kept over the ones after it", got)
 	}
 }
@@ -169,7 +187,7 @@ func TestAutoPickGroupsFindsTheHostsUrlTestGroups(t *testing.T) {
 func TestNextPickChecksAMemberNotYetKnown(t *testing.T) {
 	test := useTestPurity(t)
 
-	got := nextPick(members(stubMember{name: "x", delay: math.MaxUint16}), "", "", 0, nil, purityGood)
+	got := pickWith(members(stubMember{name: "x", delay: math.MaxUint16}), "", "", 0, nil, purityGood)
 
 	if got != "" {
 		t.Errorf("picked %q, want none", got)
@@ -188,20 +206,20 @@ func TestNextPickTakesNormalNodesWhereTheFloorAllows(t *testing.T) {
 	test.know("home", "3.3.3.3", time.Minute, ipVerdict{Type: "residential"})
 	group := members(stubMember{name: "dc1"}, stubMember{name: "dc2"}, stubMember{name: "home"})
 
-	if got := nextPick(group, "", "", 0, nil, purityNormal); got != "home" {
+	if got := pickWith(group, "", "", 0, nil, purityNormal); got != "home" {
 		t.Errorf("started on %q, want a good node ahead of the normal ones", got)
 	}
-	if got := nextPick(group[:2], "", "", 0, nil, purityNormal); got != "dc1" {
+	if got := pickWith(group[:2], "", "", 0, nil, purityNormal); got != "dc1" {
 		t.Errorf("started on %q, want the first normal node with no good one", got)
 	}
-	if got := nextPick(group[:2], "", "", 0, nil, purityGood); got != "" {
+	if got := pickWith(group[:2], "", "", 0, nil, purityGood); got != "" {
 		t.Errorf("started on %q, want none under a good floor", got)
 	}
-	if got := nextPick(group[:2], "", "dc1", 0, nil, purityNormal); got != "dc1" {
+	if got := pickWith(group[:2], "", "dc1", 0, nil, purityNormal); got != "dc1" {
 		t.Errorf("picked %q, want the normal node in use kept", got)
 	}
 	down := members(stubMember{name: "dc1", dead: true}, stubMember{name: "dc2"})
-	if got := nextPick(down, "", "dc1", leaveDeadAfter, nil, purityNormal); got != "dc2" {
+	if got := pickWith(down, "", "dc1", leaveDeadAfter, nil, purityNormal); got != "dc2" {
 		t.Errorf("picked %q, want the normal stand-in", got)
 	}
 }
@@ -283,4 +301,119 @@ func mustURLTest(t *testing.T, proxy constant.Proxy) *outboundgroup.URLTest {
 		t.Fatal("not a url-test group")
 	}
 	return group
+}
+
+func TestNextPickLeavesANodeThatStaysSlowForOneOnTheSameAddress(t *testing.T) {
+	test := useTestPurity(t)
+	useCountries(t, map[string]string{"1.1.1.1": "MY", "2.2.2.2": "MY"})
+	for _, node := range []string{"main", "b1", "b2"} {
+		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
+	}
+	test.know("other", "2.2.2.2", time.Minute, ipVerdict{Type: "residential"})
+	group := members(
+		stubMember{name: "main", dead: true},
+		stubMember{name: "b1", delay: 120},
+		stubMember{name: "b2", delay: 950},
+	)
+
+	if got := pickWith(group, "", "b2", leaveSlowAfter-time.Second, nil, purityGood); got != "b2" {
+		t.Errorf("picked %q, want a node slow for a short while kept", got)
+	}
+	if got := pickWith(group, "", "b2", leaveSlowAfter, nil, purityGood); got != "b1" {
+		t.Errorf("picked %q, want the stand-in just back, with no wait, the main line still down", got)
+	}
+	elsewhere := members(stubMember{name: "other", delay: 50}, stubMember{name: "b2", delay: 950})
+	if got := pickWith(elsewhere, "", "b2", time.Hour, nil, purityGood); got != "b2" {
+		t.Errorf("picked %q, want a slow node kept over a change of address", got)
+	}
+	laggards := members(stubMember{name: "b1", delay: 2000}, stubMember{name: "b2", delay: 950})
+	if got := pickWith(laggards, "", "b2", time.Hour, nil, purityGood); got != "b2" {
+		t.Errorf("picked %q, want no move to a node as slow", got)
+	}
+}
+
+func TestNextPickLeavesANodeRatedSlowAndPassesOverOthersSo(t *testing.T) {
+	test := useTestPurity(t)
+	useCountries(t, map[string]string{"1.1.1.1": "MY"})
+	for _, node := range []string{"main", "b1", "b2"} {
+		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
+	}
+	group := members(stubMember{name: "main", delay: 100}, stubMember{name: "b1", delay: 100}, stubMember{name: "b2", delay: 100})
+	health := map[string]memberHealth{
+		"main": {alive: true, okFor: time.Hour},
+		"b1":   {alive: true, okFor: time.Hour},
+		"b2":   {alive: true, okFor: time.Hour},
+	}
+	rated := func(slow ...string) func(string) bool {
+		return func(name string) bool { return slices.Contains(slow, name) }
+	}
+
+	if got := nextPick(group, "", "main", health, purityGood, rated("main")); got != "b1" {
+		t.Errorf("picked %q, want the first stand-in once the main line downloads too slowly", got)
+	}
+	if got := nextPick(group, "", "main", health, purityGood, rated("main", "b1")); got != "b2" {
+		t.Errorf("picked %q, want a stand-in rated slow passed over", got)
+	}
+	if got := nextPick(group, "", "b2", health, purityGood, rated("main")); got != "b1" {
+		t.Errorf("picked %q, want the return to go to the earliest line not rated slow", got)
+	}
+	if got := nextPick(group, "", "main", health, purityGood, rated("main", "b1", "b2")); got != "main" {
+		t.Errorf("picked %q, want the node kept when every other is as slow", got)
+	}
+}
+
+func TestHealthTimesHowLongAMemberHasBeenBadOrGood(t *testing.T) {
+	s := &steerer{bad: map[string]time.Time{}, up: map[string]time.Time{}}
+	start := time.Unix(1000, 0)
+	slow := members(stubMember{name: "a", delay: 950}, stubMember{name: "b", delay: 100}, stubMember{name: "c", dead: true})
+
+	s.healthLocked("g", slow, "", start)
+	health := s.healthLocked("g", slow, "", start.Add(time.Minute))
+
+	if got := health["a"]; !got.alive || !got.slow || got.badFor != time.Minute {
+		t.Errorf("a slow member = %+v, want it bad for a minute", got)
+	}
+	if got := health["b"]; !got.ok() || got.okFor != time.Minute {
+		t.Errorf("a prompt member = %+v, want it good for a minute", got)
+	}
+	if got := health["c"]; got.alive || got.badFor != time.Minute {
+		t.Errorf("a dead member = %+v, want it bad for a minute", got)
+	}
+	back := members(stubMember{name: "a", delay: 100})
+	if got := s.healthLocked("g", back, "", start.Add(2*time.Minute))["a"]; !got.ok() || got.okFor != 0 {
+		t.Errorf("a member just back = %+v, want its good time started anew", got)
+	}
+}
+
+func TestTheNodeInUseIsRatedWhenTakenUpAndThenAtIntervals(t *testing.T) {
+	s := &steerer{rated: map[string]ratedNode{}}
+	start := time.Unix(1000, 0)
+
+	if !s.rateDueLocked("g", "a", start) {
+		t.Error("a node just taken up was not rated")
+	}
+	if s.rateDueLocked("g", "a", start.Add(autoSpeedEvery-time.Second)) {
+		t.Error("a node was rated again before its time")
+	}
+	if !s.rateDueLocked("g", "b", start.Add(time.Minute)) {
+		t.Error("the node moved to was not rated")
+	}
+	if !s.rateDueLocked("g", "b", start.Add(time.Minute+autoSpeedEvery)) {
+		t.Error("a node long in use was not rated again")
+	}
+	if s.rateDueLocked("g", "", start) {
+		t.Error("no node was rated")
+	}
+}
+
+func TestSpeedBookCallsANodeSlowOnlyWhileItsReadingIsFresh(t *testing.T) {
+	book := &speedBook{rates: map[string]speedReading{
+		"slow":  {rate: slowRate - 1, at: time.Now()},
+		"quick": {rate: slowRate, at: time.Now()},
+		"stale": {rate: 1, at: time.Now().Add(-speedKeep)},
+	}}
+
+	if !book.slow("slow") || book.slow("quick") || book.slow("stale") || book.slow("unrated") {
+		t.Errorf("slow = %v quick = %v stale = %v unrated = %v", book.slow("slow"), book.slow("quick"), book.slow("stale"), book.slow("unrated"))
+	}
 }

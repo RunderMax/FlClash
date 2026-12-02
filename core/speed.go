@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/metacubex/http"
@@ -17,6 +18,13 @@ const (
 	speedTestWarmUp = 256 * 1024
 	// A phone on mobile data would pay for every test.
 	speedErrorMetered = "metered"
+
+	// The automatic choice rates the node in use and leaves one under slowRate.
+	autoSpeedURL      = "https://speed.cloudflare.com/__down?bytes=8000000"
+	autoSpeedDuration = 4 * time.Second
+	autoSpeedEvery    = 30 * time.Minute
+	speedKeep         = time.Hour
+	slowRate          = 500 * 1000
 )
 
 type SpeedParams struct {
@@ -35,18 +43,48 @@ var speedSlot = make(slots, 1)
 // handleSpeedTest downloads through one node, one node at a time: two at
 // once would share the line and both read low.
 func handleSpeedTest(params *SpeedParams) *SpeedResult {
-	if !onFreeNetwork() {
-		return &SpeedResult{Error: speedErrorMetered}
-	}
-	proxy := lookupProxy(params.ProxyName)
-	if proxy == nil {
-		return &SpeedResult{Error: probeErrorFailed}
-	}
 	url := params.Url
 	if url == "" {
 		url = defaultSpeedURL
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), speedTestDial+speedTestDuration)
+	return runSpeedTest(params.ProxyName, url, speedTestDuration)
+}
+
+// What a node last downloaded at, for the automatic choice to leave a slow one.
+type speedBook struct {
+	mu    sync.Mutex
+	rates map[string]speedReading
+}
+
+type speedReading struct {
+	rate int64
+	at   time.Time
+}
+
+var speeds = &speedBook{rates: map[string]speedReading{}}
+
+func (b *speedBook) record(node string, rate int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.rates[node] = speedReading{rate: rate, at: time.Now()}
+}
+
+func (b *speedBook) slow(node string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reading, ok := b.rates[node]
+	return ok && time.Since(reading.at) < speedKeep && reading.rate < slowRate
+}
+
+func runSpeedTest(name, url string, limit time.Duration) *SpeedResult {
+	if !onFreeNetwork() {
+		return &SpeedResult{Error: speedErrorMetered}
+	}
+	proxy := lookupProxy(name)
+	if proxy == nil {
+		return &SpeedResult{Error: probeErrorFailed}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), speedTestDial+limit)
 	defer cancel()
 	if !speedSlot.acquireWithin(ctx, 5*time.Minute) {
 		return &SpeedResult{Error: probeErrorTimeout}
@@ -77,10 +115,11 @@ func handleSpeedTest(params *SpeedParams) *SpeedResult {
 	if response.StatusCode != http.StatusOK {
 		return &SpeedResult{Error: probeErrorFailed}
 	}
-	total, rate := measureDownload(response.Body, speedTestDuration, time.Now)
+	total, rate := measureDownload(response.Body, limit, time.Now)
 	if rate <= 0 {
 		return &SpeedResult{Bytes: total, Error: probeErrorFailed}
 	}
+	speeds.record(name, rate)
 	return &SpeedResult{Bytes: total, BytesPerSecond: rate}
 }
 

@@ -1175,7 +1175,7 @@
   "pureAllowNormalDesc": "Les lignes de centre de données passent aussi ; risquées et non vérifiées restent coupées",
   "appPickNodes": "Nœuds de cette application",
   "autoSwitch": "Changer automatiquement",
-  "autoSwitchDesc": "Ligne principale ; en cas de panne, les secours à tour de rôle, puis retour",
+  "autoSwitchDesc": "Ligne principale ; en cas de panne ou de lenteur durable, un secours, puis retour",
   "pickRoleMain": "Principale",
   "pickRoleBackup": "Secours {index}",
   "appRoutePicksDesc": "Choisissez quelques nœuds, puis changez d'un toucher sur la carte",
