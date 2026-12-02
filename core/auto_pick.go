@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/common/utils"
-	"github.com/metacubex/mihomo/component/mmdb"
 	"github.com/metacubex/mihomo/constant"
 )
 
@@ -39,6 +37,12 @@ const steerTestTimeout = 5 * time.Second
 // One failed check is often the network, not the node.
 const leaveDeadAfter = 2 * time.Minute
 
+// A node that answers this late, check after check, is as good as down.
+const (
+	slowDelay      = 900
+	leaveSlowAfter = 3 * time.Minute
+)
+
 // Each return cuts what is open, so a line only just back is not trusted yet.
 const returnAfter = 10 * time.Minute
 
@@ -47,9 +51,10 @@ type steerer struct {
 	groups  []string
 	pinned  map[string]string
 	applied map[string]bool
-	down    map[string]time.Time
+	bad     map[string]time.Time
 	up      map[string]time.Time
 	tested  map[string]time.Time
+	rated   map[string]ratedNode
 	lead    map[string]string
 	gen     uint64
 	started bool
@@ -75,8 +80,9 @@ func (s *steerer) reset(proxies map[string]constant.Proxy) {
 		}
 	}
 	s.groups, s.pinned, s.lead, s.applied = names, pinned, lead, map[string]bool{}
-	if s.down == nil {
-		s.down, s.up, s.tested = map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	if s.bad == nil {
+		s.bad, s.up, s.tested = map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+		s.rated = map[string]ratedNode{}
 	}
 	s.gen++
 	start := len(names) > 0 && !s.started
@@ -151,10 +157,13 @@ func (s *steerer) steer() {
 		pinned := s.pinned[name]
 		applied := s.applied[name] && line.Now() == pinned
 		now := time.Now()
-		downFor := s.downForLocked(name, pinned, members, url, now)
-		steady := s.steadyLocked(name, members, url, now)
+		health := s.healthLocked(name, members, url, now)
+		rate := s.rateDueLocked(name, pinned, now)
 		s.mu.Unlock()
-		target := nextPick(members, url, pinned, downFor, steady, pickFloor(name))
+		if rate {
+			go s.rateNode(pinned)
+		}
+		target := nextPick(members, url, pinned, health, pickFloor(name), speeds.slow)
 		if applied && target == pinned {
 			continue
 		}
@@ -169,9 +178,6 @@ func (s *steerer) steer() {
 		selectMu.Lock()
 		_ = line.Set(target)
 		selectMu.Unlock()
-		if target != pinned {
-			delete(s.down, name)
-		}
 		s.pinned[name] = target
 		s.applied[name] = true
 		s.mu.Unlock()
@@ -205,80 +211,88 @@ func steerTestStatus(url string) utils.IntRanges[uint16] {
 	return anyDelayTestStatus
 }
 
-func (s *steerer) downForLocked(group, current string, members []constant.Proxy, url string, now time.Time) time.Duration {
-	for _, member := range members {
-		if member.Name() != current {
-			continue
-		}
-		if member.AliveForTestUrl(url) {
-			break
-		}
-		since, ok := s.down[group]
-		if !ok {
-			s.down[group] = now
-			return 0
-		}
-		return now.Sub(since)
-	}
-	delete(s.down, group)
-	return 0
+type ratedNode struct {
+	node string
+	at   time.Time
 }
 
-func (s *steerer) steadyLocked(group string, members []constant.Proxy, url string, now time.Time) map[string]time.Duration {
-	steady := make(map[string]time.Duration, len(members))
+func (s *steerer) rateDueLocked(group, current string, now time.Time) bool {
+	last := s.rated[group]
+	if current == "" || (last.node == current && now.Sub(last.at) < autoSpeedEvery) {
+		return false
+	}
+	s.rated[group] = ratedNode{node: current, at: now}
+	return true
+}
+
+func (s *steerer) rateNode(node string) {
+	if result := runSpeedTest(node, autoSpeedURL, autoSpeedDuration); result.Error == "" {
+		s.nudge()
+	}
+}
+
+// How a member fares at each check, and for how long without a change.
+type memberHealth struct {
+	alive  bool
+	slow   bool
+	badFor time.Duration
+	okFor  time.Duration
+}
+
+func (h memberHealth) ok() bool { return h.alive && !h.slow }
+
+func (s *steerer) healthLocked(group string, members []constant.Proxy, url string, now time.Time) map[string]memberHealth {
+	health := make(map[string]memberHealth, len(members))
 	for _, member := range members {
 		key := group + "\x00" + member.Name()
-		if !member.AliveForTestUrl(url) {
-			delete(s.up, key)
-			continue
+		state := memberHealth{alive: member.AliveForTestUrl(url)}
+		state.slow = state.alive && member.LastDelayForTestUrl(url) >= slowDelay
+		since, lapsed := s.up, s.bad
+		if !state.ok() {
+			since, lapsed = s.bad, s.up
 		}
-		since, ok := s.up[key]
-		if !ok {
-			since = now
-			s.up[key] = now
+		delete(lapsed, key)
+		if _, ok := since[key]; !ok {
+			since[key] = now
 		}
-		steady[member.Name()] = now.Sub(since)
+		if state.ok() {
+			state.okFor = now.Sub(since[key])
+		} else {
+			state.badFor = now.Sub(since[key])
+		}
+		health[member.Name()] = state
 	}
-	return steady
+	return health
 }
 
-// The user's order ranks the members, the main line first; the exit never
-// moves to another country.
-func nextPick(members []constant.Proxy, url, current string, downFor time.Duration, steady map[string]time.Duration, floor purityLevel) string {
+// The user's order ranks the members, the main line first.
+func nextPick(members []constant.Proxy, url, current string, health map[string]memberHealth, floor purityLevel, slowRated func(string) bool) string {
 	at := slices.IndexFunc(members, func(member constant.Proxy) bool { return member.Name() == current })
 	if at < 0 {
 		return firstClean(members, url, floor)
 	}
 	level := purity.levelOf(current)
 	clean := level == purityUnknown || passes(level, floor)
-	stays := clean && (members[at].AliveForTestUrl(url) || downFor < leaveDeadAfter)
+	own := health[current]
+	failing := !clean || slowRated(current) ||
+		(!own.alive && own.badFor >= leaveDeadAfter) || own.badFor >= leaveSlowAfter
+	// Sites see the address, so no move ever changes it.
 	exit := purity.exitOf(current)
-	country := countryOf(exit)
-	inCountry := ""
+	if exit == "" {
+		return current
+	}
 	for i, member := range members {
 		name := member.Name()
-		if stays && i >= at {
+		if !failing && i >= at {
 			break
 		}
-		if i == at || !passes(purity.levelOf(name), floor) || !member.AliveForTestUrl(url) {
+		if i == at || !health[name].ok() || slowRated(name) || !passes(purity.levelOf(name), floor) {
 			continue
 		}
-		if stays && steady[name] < returnAfter {
+		if purity.exitOf(name) != exit || (!failing && health[name].okFor < returnAfter) {
 			continue
 		}
-		other := purity.exitOf(name)
-		if stays || (exit != "" && other == exit) {
-			if stays && other != exit && (country == "" || countryOf(other) != country) {
-				continue
-			}
-			return name
-		}
-		if inCountry == "" && country != "" && countryOf(other) == country {
-			inCountry = name
-		}
-	}
-	if inCountry != "" {
-		return inCountry
+		return name
 	}
 	return current
 }
@@ -317,19 +331,6 @@ func firstAt(members []constant.Proxy, url string, level purityLevel) string {
 		}
 	}
 	return ""
-}
-
-// IPInstance ends the process when the database cannot be opened.
-var countryOf = func(ip string) string {
-	addr := net.ParseIP(ip)
-	if addr == nil || !mmdb.Verify(constant.Path.MMDB()) {
-		return ""
-	}
-	codes := mmdb.IPInstance().LookupCode(addr)
-	if len(codes) == 0 {
-		return ""
-	}
-	return strings.ToUpper(codes[0])
 }
 
 func urlTestURL(group *outboundgroup.URLTest) string {

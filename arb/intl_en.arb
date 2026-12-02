@@ -1175,7 +1175,7 @@
   "pureAllowNormalDesc": "Data-centre lines work too; risky and unchecked ones stay cut",
   "appPickNodes": "This app’s nodes",
   "autoSwitch": "Switch automatically",
-  "autoSwitchDesc": "Use the main line; on failure take the backups in turn, then return",
+  "autoSwitchDesc": "Use the main line; when it fails or stays slow take a backup, then return",
   "pickRoleMain": "Main",
   "pickRoleBackup": "Backup {index}",
   "appRoutePicksDesc": "Pick a few nodes, then switch with a tap on the card",

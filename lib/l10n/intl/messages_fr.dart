@@ -474,7 +474,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Changer automatiquement",
     ),
     "autoSwitchDesc": MessageLookupByLibrary.simpleMessage(
-      "Ligne principale ; en cas de panne, les secours à tour de rôle, puis retour",
+      "Ligne principale ; en cas de panne ou de lenteur durable, un secours, puis retour",
     ),
     "autoUpdate": MessageLookupByLibrary.simpleMessage(
       "Mise à jour automatique",
@@ -1234,9 +1234,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "installCertificateSuccess": MessageLookupByLibrary.simpleMessage(
       "Certificat installé",
     ),
-    "installedAppsPermissionDeniedMessage": MessageLookupByLibrary.simpleMessage(
-      "L’autorisation de la liste des apps a été refusée ; les apps installées ne peuvent donc pas être listées. Veuillez l’accorder manuellement dans les réglages du système.",
-    ),
+    "installedAppsPermissionDeniedMessage":
+        MessageLookupByLibrary.simpleMessage(
+          "L’autorisation de la liste des apps a été refusée ; les apps installées ne peuvent donc pas être listées. Veuillez l’accorder manuellement dans les réglages du système.",
+        ),
     "installedAppsPermissionDesc": MessageLookupByLibrary.simpleMessage(
       "Ce système masque la liste des apps installées tant que l’autorisation n’est pas accordée. Accordez-la pour configurer le proxy par app.",
     ),

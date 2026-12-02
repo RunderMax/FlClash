@@ -1175,7 +1175,7 @@
   "pureAllowNormalDesc": "Las líneas de centro de datos también sirven; las de riesgo y sin comprobar siguen cortadas",
   "appPickNodes": "Nodos de esta aplicación",
   "autoSwitch": "Cambiar automáticamente",
-  "autoSwitchDesc": "Línea principal; si falla, las reservas por turno y luego vuelve",
+  "autoSwitchDesc": "Línea principal; si falla o sigue lenta, una reserva, y luego vuelve",
   "pickRoleMain": "Principal",
   "pickRoleBackup": "Reserva {index}",
   "appRoutePicksDesc": "Elige algunos nodos y cámbialos con un toque en la tarjeta",

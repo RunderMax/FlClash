@@ -1175,7 +1175,7 @@
   "pureAllowNormalDesc": "데이터센터 회선도 사용, 위험·미확인 노드는 계속 차단",
   "appPickNodes": "이 앱의 노드",
   "autoSwitch": "자동 전환",
-  "autoSwitchDesc": "평소엔 주 회선, 끊기면 예비를 차례로 쓰고 복구되면 돌아옵니다",
+  "autoSwitchDesc": "평소엔 주 회선, 끊기거나 계속 느리면 예비로 바꾸고 복구되면 돌아옵니다",
   "pickRoleMain": "주 회선",
   "pickRoleBackup": "예비 {index}",
   "appRoutePicksDesc": "노드 몇 개를 골라 카드에서 탭으로 바꿔요",
