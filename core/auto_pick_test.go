@@ -401,3 +401,73 @@ func TestSpeedBookCallsANodeSlowOnlyWhileItsReadingIsFresh(t *testing.T) {
 		t.Errorf("slow = %v quick = %v stale = %v unrated = %v", book.slow("slow"), book.slow("quick"), book.slow("stale"), book.slow("unrated"))
 	}
 }
+
+func TestAMoveIsMadeOnlyOnceTheNodeIsSeenToLeaveByTheSameAddress(t *testing.T) {
+	test := useTestPurity(t)
+	test.know("a", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
+	test.know("b", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
+	previous := lookupNodeExit
+	t.Cleanup(func() { lookupNodeExit = previous })
+	seen := ""
+	lookupNodeExit = func(string) nodeExit { return nodeExit{ip: seen} }
+
+	seen = "1.1.1.1"
+	if !sameExitNow("a", "b") {
+		t.Error("a node seen on the same address was refused")
+	}
+	seen = "9.9.9.9"
+	if sameExitNow("a", "b") {
+		t.Error("a node whose address has changed since its record was taken")
+	}
+	seen = ""
+	if sameExitNow("a", "b") {
+		t.Error("a node whose address could not be seen was taken")
+	}
+	if sameExitNow("unknown", "b") {
+		t.Error("a move was made from a node of no known address")
+	}
+	if !sameExitNow("", "b") {
+		t.Error("the first pick, with nothing in use, was refused")
+	}
+}
+
+func TestPreparePutsARebuiltLineBackOnTheNodeInUse(t *testing.T) {
+	keepTunnel(t)
+	home := t.TempDir()
+	previous := constant.Path.HomeDir()
+	constant.SetHomeDir(home)
+	t.Cleanup(func() { constant.SetHomeDir(previous) })
+	profile := `proxies:
+  - {name: a, type: socks5, server: 127.0.0.1, port: 1080}
+  - {name: b, type: socks5, server: 127.0.0.1, port: 1081}
+proxy-groups:
+  - {name: g, type: select, proxies: [a]}
+rules:
+  - MATCH,g
+` + fastestGroupKey + `: {name: Sloth Pick, type: url-test, proxies: [a, b]}
+`
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(profile), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := loadSetupConfig(&SetupParams{})
+	if err != nil {
+		t.Fatalf("loadSetupConfig = %v", err)
+	}
+	line, ok := adapterAs[*outboundgroup.Selector](cfg.Proxies[lineOf(slothPickGroup)])
+	if !ok || line.Now() != "a" {
+		t.Fatalf("line = %v, want a fresh one on its first member", line)
+	}
+
+	s := &steerer{pinned: map[string]string{slothPickGroup: "b"}, lead: map[string]string{slothPickGroup: "a"}}
+	s.prepare(cfg.Proxies)
+	if got := line.Now(); got != "b" {
+		t.Errorf("line on %q before it takes traffic, want the node in use", got)
+	}
+
+	s = &steerer{pinned: map[string]string{slothPickGroup: "b"}, lead: map[string]string{slothPickGroup: "b"}}
+	_ = line.Set("a")
+	s.prepare(cfg.Proxies)
+	if got := line.Now(); got != "a" {
+		t.Errorf("line on %q, want the new main line left to be taken up", got)
+	}
+}

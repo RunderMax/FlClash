@@ -67,6 +67,24 @@ func isPickGroup(name string) bool {
 	return name == slothPickGroup || strings.HasPrefix(name, appPickGroupPrefix)
 }
 
+// A rebuilt line starts on its first member; each goes back on the node in
+// use before the new groups take any traffic.
+func (s *steerer) prepare(proxies map[string]constant.Proxy) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, pin := range s.pinned {
+		line, ok := adapterAs[*outboundgroup.Selector](proxies[lineOf(name)])
+		if !ok {
+			continue
+		}
+		members := line.GetProxies(false)
+		if len(members) == 0 || members[0].Name() != s.lead[name] {
+			continue
+		}
+		_ = line.Set(pin)
+	}
+}
+
 func (s *steerer) reset(proxies map[string]constant.Proxy) {
 	names := autoPickGroups(proxies)
 	s.mu.Lock()
@@ -92,6 +110,22 @@ func (s *steerer) reset(proxies map[string]constant.Proxy) {
 		go s.run()
 	}
 	s.nudge()
+}
+
+// The address on record may be hours old, so it is looked up afresh.
+func sameExitNow(current, target string) bool {
+	if current == "" || target == "" {
+		return true
+	}
+	exit := purity.exitOf(current)
+	if exit == "" {
+		return false
+	}
+	seen := lookupNodeExit(target).ip
+	if seen != "" && seen != purity.exitOf(target) {
+		go purity.checkAddress(target, seen)
+	}
+	return seen == exit
 }
 
 func lineMembers(group string) (*outboundgroup.Selector, []constant.Proxy) {
@@ -165,6 +199,9 @@ func (s *steerer) steer() {
 		}
 		target := nextPick(members, url, pinned, health, pickFloor(name), speeds.slow)
 		if applied && target == pinned {
+			continue
+		}
+		if target != pinned && !sameExitNow(pinned, target) {
 			continue
 		}
 		s.mu.Lock()

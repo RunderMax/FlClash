@@ -209,6 +209,7 @@ func applyConfig(params *SetupParams) error {
 	folders := loadedFolders
 	currentFolders.Store(&folders)
 	currentConfig = cfg
+	steering.prepare(cfg.Proxies)
 	hub.ApplyConfig(cfg)
 	patchSelectGroup(params.SelectedMap)
 	picks.recordPicks(recordedPicksGroup, recordedPicksEvery)
