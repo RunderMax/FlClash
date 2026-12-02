@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/common/utils"
-	"github.com/metacubex/mihomo/component/mmdb"
 	"github.com/metacubex/mihomo/constant"
 )
 
@@ -267,8 +265,7 @@ func (s *steerer) healthLocked(group string, members []constant.Proxy, url strin
 	return health
 }
 
-// The user's order ranks the members, the main line first; the exit never
-// moves to another country.
+// The user's order ranks the members, the main line first.
 func nextPick(members []constant.Proxy, url, current string, health map[string]memberHealth, floor purityLevel, slowRated func(string) bool) string {
 	at := slices.IndexFunc(members, func(member constant.Proxy) bool { return member.Name() == current })
 	if at < 0 {
@@ -279,11 +276,11 @@ func nextPick(members []constant.Proxy, url, current string, health map[string]m
 	own := health[current]
 	failing := !clean || slowRated(current) ||
 		(!own.alive && own.badFor >= leaveDeadAfter) || own.badFor >= leaveSlowAfter
-	// A node only slow is left for one on the same address and no other.
-	mayMove := !clean || !own.alive
+	// Sites see the address, so no move ever changes it.
 	exit := purity.exitOf(current)
-	country := countryOf(exit)
-	inCountry := ""
+	if exit == "" {
+		return current
+	}
 	for i, member := range members {
 		name := member.Name()
 		if !failing && i >= at {
@@ -292,24 +289,10 @@ func nextPick(members []constant.Proxy, url, current string, health map[string]m
 		if i == at || !health[name].ok() || slowRated(name) || !passes(purity.levelOf(name), floor) {
 			continue
 		}
-		other := purity.exitOf(name)
-		same := exit != "" && other == exit
-		near := country != "" && countryOf(other) == country
-		if !failing {
-			if health[name].okFor >= returnAfter && (same || near) {
-				return name
-			}
+		if purity.exitOf(name) != exit || (!failing && health[name].okFor < returnAfter) {
 			continue
 		}
-		if same {
-			return name
-		}
-		if mayMove && near && inCountry == "" {
-			inCountry = name
-		}
-	}
-	if inCountry != "" {
-		return inCountry
+		return name
 	}
 	return current
 }
@@ -348,19 +331,6 @@ func firstAt(members []constant.Proxy, url string, level purityLevel) string {
 		}
 	}
 	return ""
-}
-
-// IPInstance ends the process when the database cannot be opened.
-var countryOf = func(ip string) string {
-	addr := net.ParseIP(ip)
-	if addr == nil || !mmdb.Verify(constant.Path.MMDB()) {
-		return ""
-	}
-	codes := mmdb.IPInstance().LookupCode(addr)
-	if len(codes) == 0 {
-		return ""
-	}
-	return strings.ToUpper(codes[0])
 }
 
 func urlTestURL(group *outboundgroup.URLTest) string {

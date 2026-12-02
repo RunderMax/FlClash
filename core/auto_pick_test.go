@@ -55,13 +55,6 @@ func pickWith(members []constant.Proxy, url, current string, downFor time.Durati
 	return nextPick(members, url, current, health, floor, func(string) bool { return false })
 }
 
-func useCountries(t *testing.T, countries map[string]string) {
-	t.Helper()
-	previous := countryOf
-	countryOf = func(ip string) string { return countries[ip] }
-	t.Cleanup(func() { countryOf = previous })
-}
-
 func TestNextPickStartsOnTheFirstCleanLiveMember(t *testing.T) {
 	test := useTestPurity(t)
 	for node, kind := range map[string]string{"slow": "residential", "fast": "mobile", "dc": "hosting", "dead": "business"} {
@@ -84,9 +77,8 @@ func TestNextPickStartsOnTheFirstCleanLiveMember(t *testing.T) {
 
 func TestNextPickKeepsTheOneInUseThroughABriefOutage(t *testing.T) {
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "US", "2.2.2.2": "US"})
 	test.know("a", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
-	test.know("b", "2.2.2.2", time.Minute, ipVerdict{Type: "residential"})
+	test.know("b", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 
 	slow := members(stubMember{name: "a", delay: 900}, stubMember{name: "b", delay: 10})
 	if got := pickWith(slow, "", "a", 0, nil, purityGood); got != "a" {
@@ -101,36 +93,33 @@ func TestNextPickKeepsTheOneInUseThroughABriefOutage(t *testing.T) {
 	}
 }
 
-func TestNextPickMovesOnlyWithinTheCountry(t *testing.T) {
+func TestNextPickMovesOnlyToTheSameAddress(t *testing.T) {
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "US", "2.2.2.2": "US", "3.3.3.3": "JP", "4.4.4.4": "US"})
 	test.know("a", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	test.know("same", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
-	test.know("us", "2.2.2.2", time.Minute, ipVerdict{Type: "residential"})
-	test.know("jp", "3.3.3.3", time.Minute, ipVerdict{Type: "residential"})
+	test.know("other", "2.2.2.2", time.Minute, ipVerdict{Type: "residential"})
 	test.know("dc", "4.4.4.4", time.Minute, ipVerdict{Type: "hosting"})
 	down := stubMember{name: "a", dead: true}
 
-	all := members(down, stubMember{name: "same", delay: 500}, stubMember{name: "us", delay: 50}, stubMember{name: "jp", delay: 5})
+	all := members(down, stubMember{name: "other", delay: 5}, stubMember{name: "same", delay: 500})
 	if got := pickWith(all, "", "a", leaveDeadAfter, nil, purityGood); got != "same" {
-		t.Errorf("picked %q, want the member on the same address first", got)
+		t.Errorf("picked %q, want the member on the same address, however quick the rest", got)
 	}
-	abroad := members(down, stubMember{name: "us", delay: 50}, stubMember{name: "jp", delay: 5}, stubMember{name: "dc", delay: 1})
-	if got := pickWith(abroad, "", "a", leaveDeadAfter, nil, purityGood); got != "us" {
-		t.Errorf("picked %q, want the clean member in the same country", got)
+	if got := pickWith(members(down, stubMember{name: "other", delay: 5}), "", "a", time.Hour, nil, purityGood); got != "a" {
+		t.Errorf("picked %q, want it to stay, dead as it is, with none on its address", got)
 	}
-	if got := pickWith(members(down, stubMember{name: "jp", delay: 5}), "", "a", leaveDeadAfter, nil, purityGood); got != "a" {
-		t.Errorf("picked %q, want it to stay with none in the country", got)
+	unclean := members(stubMember{name: "dc", delay: 1}, stubMember{name: "other", delay: 50})
+	if got := pickWith(unclean, "", "dc", 0, nil, purityGood); got != "dc" {
+		t.Errorf("picked %q, want an unclean member kept over a change of address", got)
 	}
-	unclean := members(stubMember{name: "dc", delay: 1}, stubMember{name: "us", delay: 50})
-	if got := pickWith(unclean, "", "dc", 0, nil, purityGood); got != "us" {
-		t.Errorf("picked %q, want the unclean member left at once", got)
+	unknown := members(stubMember{name: "new", dead: true}, stubMember{name: "same", delay: 5})
+	if got := pickWith(unknown, "", "new", time.Hour, nil, purityGood); got != "new" {
+		t.Errorf("picked %q, want no move from a node whose address is not known", got)
 	}
 }
 
 func TestNextPickTakesTheStandInsInTheirOrder(t *testing.T) {
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "MY"})
 	for _, node := range []string{"main", "b1", "b2", "b3"} {
 		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	}
@@ -148,7 +137,6 @@ func TestNextPickTakesTheStandInsInTheirOrder(t *testing.T) {
 
 func TestNextPickReturnsToAnEarlierLineOnceItHasStayedUp(t *testing.T) {
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "MY", "9.9.9.9": "US"})
 	for _, node := range []string{"main", "b1", "b2"} {
 		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	}
@@ -200,9 +188,8 @@ func TestNextPickChecksAMemberNotYetKnown(t *testing.T) {
 
 func TestNextPickTakesNormalNodesWhereTheFloorAllows(t *testing.T) {
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "US", "2.2.2.2": "US"})
 	test.know("dc1", "1.1.1.1", time.Minute, ipVerdict{Type: "hosting"})
-	test.know("dc2", "2.2.2.2", time.Minute, ipVerdict{Type: "hosting"})
+	test.know("dc2", "1.1.1.1", time.Minute, ipVerdict{Type: "hosting"})
 	test.know("home", "3.3.3.3", time.Minute, ipVerdict{Type: "residential"})
 	group := members(stubMember{name: "dc1"}, stubMember{name: "dc2"}, stubMember{name: "home"})
 
@@ -248,7 +235,6 @@ x-sloth-fastest: {name: Sloth Pick, type: url-test, proxies: [a, b]}
 	}
 	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "MY"})
 	test.know("a", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	test.know("b", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	alive := map[string]bool{"a": true, "b": true}
@@ -305,7 +291,6 @@ func mustURLTest(t *testing.T, proxy constant.Proxy) *outboundgroup.URLTest {
 
 func TestNextPickLeavesANodeThatStaysSlowForOneOnTheSameAddress(t *testing.T) {
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "MY", "2.2.2.2": "MY"})
 	for _, node := range []string{"main", "b1", "b2"} {
 		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	}
@@ -334,7 +319,6 @@ func TestNextPickLeavesANodeThatStaysSlowForOneOnTheSameAddress(t *testing.T) {
 
 func TestNextPickLeavesANodeRatedSlowAndPassesOverOthersSo(t *testing.T) {
 	test := useTestPurity(t)
-	useCountries(t, map[string]string{"1.1.1.1": "MY"})
 	for _, node := range []string{"main", "b1", "b2"} {
 		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	}
