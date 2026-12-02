@@ -67,9 +67,8 @@ func isPickGroup(name string) bool {
 	return name == slothPickGroup || strings.HasPrefix(name, appPickGroupPrefix)
 }
 
-// A rebuilt line starts on its first member. prepare puts each back on the
-// node in use before the new groups take any traffic, so none goes by another
-// address in between.
+// A rebuilt line starts on its first member; each goes back on the node in
+// use before the new groups take any traffic.
 func (s *steerer) prepare(proxies map[string]constant.Proxy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,8 +112,7 @@ func (s *steerer) reset(proxies map[string]constant.Proxy) {
 	s.nudge()
 }
 
-// The address on record for a node may be hours old, so a move is made only
-// once the node moved to is seen, now, to leave by the address in use.
+// The address on record may be hours old, so it is looked up afresh.
 func sameExitNow(current, target string) bool {
 	if current == "" || target == "" {
 		return true
