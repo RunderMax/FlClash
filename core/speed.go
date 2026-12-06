@@ -8,6 +8,7 @@ import (
 
 	"github.com/metacubex/http"
 	"github.com/metacubex/mihomo/component/ca"
+	"github.com/metacubex/mihomo/constant"
 )
 
 const (
@@ -20,8 +21,8 @@ const (
 	speedErrorMetered = "metered"
 
 	// The automatic choice rates the node in use and leaves one under slowRate.
-	autoSpeedURL      = "https://speed.cloudflare.com/__down?bytes=8000000"
 	autoSpeedDuration = 4 * time.Second
+	autoSpeedBytes    = 8 * 1000 * 1000
 	autoSpeedEvery    = 30 * time.Minute
 	slowRate          = 500 * 1000
 	slowRateGood      = 150 * 1000
@@ -29,6 +30,11 @@ const (
 	speedKeep    = time.Hour
 	speedKeepAll = 2 * time.Hour
 )
+
+var autoSpeedURLs = []string{
+	"https://speed.cloudflare.com/__down?bytes=8000000",
+	"https://cachefly.cachefly.net/10mb.test",
+}
 
 type SpeedParams struct {
 	ProxyName string `json:"proxy-name"`
@@ -50,7 +56,8 @@ func handleSpeedTest(params *SpeedParams) *SpeedResult {
 	if url == "" {
 		url = defaultSpeedURL
 	}
-	return runSpeedTest(params.ProxyName, url, speedTestDuration)
+	result, _ := runSpeedTest(params.ProxyName, url, speedTestDuration, 0)
+	return result
 }
 
 // What a node last downloaded at, for the automatic choice to leave a slow one.
@@ -99,21 +106,54 @@ var slowRateOf = func(node string) int64 {
 	return slowRate
 }
 
-func runSpeedTest(name, url string, limit time.Duration) *SpeedResult {
+// A node that no longer answers is the dead-node rule's, not a speed of zero.
+func rateForChoice(node, checkURL string) bool {
+	for _, url := range autoSpeedURLs {
+		result, tried := runSpeedTest(node, url, autoSpeedDuration, autoSpeedBytes)
+		if result.Error == "" {
+			return true
+		}
+		if !tried {
+			return false
+		}
+	}
+	if !nodeAnswers(node, checkURL) {
+		return false
+	}
+	speeds.record(node, 0)
+	return true
+}
+
+var nodeAnswers = func(node, url string) bool {
+	proxy := lookupProxy(node)
+	if proxy == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), steerTestTimeout)
+	defer cancel()
+	_, err := proxy.URLTest(ctx, url, steerTestStatus(url))
+	return err == nil
+}
+
+// [tried] is false when no download was attempted, which says nothing of the node.
+func runSpeedTest(name, url string, limit time.Duration, maxBytes int64) (result *SpeedResult, tried bool) {
 	if !onFreeNetwork() {
-		return &SpeedResult{Error: speedErrorMetered}
+		return &SpeedResult{Error: speedErrorMetered}, false
 	}
 	proxy := lookupProxy(name)
 	if proxy == nil {
-		return &SpeedResult{Error: probeErrorFailed}
+		return &SpeedResult{Error: probeErrorFailed}, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), speedTestDial+limit)
 	defer cancel()
 	if !speedSlot.acquireWithin(ctx, 5*time.Minute) {
-		return &SpeedResult{Error: probeErrorTimeout}
+		return &SpeedResult{Error: probeErrorTimeout}, false
 	}
 	defer speedSlot.release()
+	return downloadThrough(ctx, proxy, name, url, limit, maxBytes), true
+}
 
+func downloadThrough(ctx context.Context, proxy constant.Proxy, name, url string, limit time.Duration, maxBytes int64) *SpeedResult {
 	tlsConfig, err := ca.GetTLSConfig(ca.Option{})
 	if err != nil {
 		return &SpeedResult{Error: probeErrorFailed}
@@ -138,7 +178,11 @@ func runSpeedTest(name, url string, limit time.Duration) *SpeedResult {
 	if response.StatusCode != http.StatusOK {
 		return &SpeedResult{Error: probeErrorFailed}
 	}
-	total, rate := measureDownload(response.Body, limit, time.Now)
+	var body io.Reader = response.Body
+	if maxBytes > 0 {
+		body = io.LimitReader(body, maxBytes)
+	}
+	total, rate := measureDownload(body, limit, time.Now)
 	if rate <= 0 {
 		return &SpeedResult{Bytes: total, Error: probeErrorFailed}
 	}

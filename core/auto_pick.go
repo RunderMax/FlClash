@@ -201,9 +201,9 @@ func (s *steerer) steer() {
 		rate := s.rateDueLocked(name, pinned, now, allSlow)
 		s.mu.Unlock()
 		if rate {
-			go s.rateNode(pinned)
+			go s.rateNode(pinned, url)
 		}
-		s.rerateSlow(members, pinned, allSlow, now)
+		s.rerateSlow(members, pinned, url, allSlow, now)
 		picks, failing := nextPicks(members, url, pinned, health, pickFloor(name), speeds.slow)
 		target := pinned
 		for _, pick := range picks {
@@ -292,14 +292,14 @@ func everySlow(members []constant.Proxy, current string) bool {
 	return true
 }
 
-func (s *steerer) rerateSlow(members []constant.Proxy, current string, allSlow bool, now time.Time) {
+func (s *steerer) rerateSlow(members []constant.Proxy, current, url string, allSlow bool, now time.Time) {
 	keep := speedKeep
 	if allSlow {
 		keep = speedKeepAll
 	}
 	for _, member := range members {
 		if name := member.Name(); name != current && speeds.due(name, keep, now) {
-			go s.rateNode(name)
+			go s.rateNode(name, url)
 		}
 	}
 }
@@ -315,8 +315,8 @@ func closeLineConnections(line, node string) {
 	})
 }
 
-func (s *steerer) rateNode(node string) {
-	if result := runSpeedTest(node, autoSpeedURL, autoSpeedDuration); result.Error == "" {
+func (s *steerer) rateNode(node, url string) {
+	if rateForChoice(node, url) {
 		s.nudge()
 	}
 }
