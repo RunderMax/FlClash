@@ -12,6 +12,7 @@ const kb = 1000
 // fasterHarness has the line on "main" with "b1" and "b2" as its stand-ins,
 // all on one address and all steady for an hour.
 type fasterHarness struct {
+	test    *testPurity
 	s       *steerer
 	members []constant.Proxy
 	health  map[string]memberHealth
@@ -28,6 +29,7 @@ func newFasterHarness(t *testing.T, rates map[string]int64) *fasterHarness {
 	useSlowRates(t)
 	useRates(t, rates)
 	h := &fasterHarness{
+		test:    test,
 		s:       &steerer{ahead: map[string]time.Time{}, moved: map[string]time.Time{}, asked: map[string]time.Time{}},
 		members: members(stubMember{name: "main"}, stubMember{name: "b1"}, stubMember{name: "b2"}, stubMember{name: "abroad"}),
 		health:  map[string]memberHealth{},
@@ -222,5 +224,60 @@ func TestTwoStandInsAreNotRatedInTheSameRound(t *testing.T) {
 
 	if first != "b1" || second != "" || third != "b2" {
 		t.Errorf("rated %q, %q, then %q; want one a round", first, second, third)
+	}
+}
+
+// forget drops what is on record for a node, as on a first run, a node newly
+// picked, or a record grown too old; its address is there to be looked up.
+func (h *fasterHarness) forget(node string) {
+	h.test.book.mu.Lock()
+	delete(h.test.book.record.Nodes, node)
+	h.test.book.mu.Unlock()
+	h.test.mu.Lock()
+	h.test.exits[node] = "1.1.1.1"
+	h.test.mu.Unlock()
+}
+
+func TestAStandInNotYetLookedUpIsLookedUpAndThenRated(t *testing.T) {
+	h := newFasterHarness(t, nil)
+	h.forget("b1")
+	h.forget("b2")
+	state := h.health["b2"]
+	state.alive = false
+	h.health["b2"] = state
+
+	h.now = h.now.Add(steerEvery)
+	if node := h.s.backupDueLocked(h.members, "main", h.health, h.now); node != "" {
+		t.Fatalf("rated %q before its address was known", node)
+	}
+	h.test.settle(t)
+	if h.test.askedFor("b1") != 1 || purity.exitOf("b1") != "1.1.1.1" {
+		t.Fatalf("the stand-in was looked up %d times and is at %q, want its address found while the main line works", h.test.askedFor("b1"), purity.exitOf("b1"))
+	}
+	if h.test.askedFor("b2") != 0 {
+		t.Error("a stand-in that is down was looked up")
+	}
+
+	h.now = h.now.Add(steerEvery)
+	if node := h.s.backupDueLocked(h.members, "main", h.health, h.now); node != "b1" {
+		t.Errorf("rated %q once the address was known, want the stand-in", node)
+	}
+}
+
+func TestAStandInNotYetLookedUpCanStillBecomeTheFasterLine(t *testing.T) {
+	h := newFasterHarness(t, map[string]int64{"main": 1000 * kb, "b1": 1600 * kb})
+	h.forget("b1")
+
+	if pick, _ := h.after(0); pick != "" {
+		t.Fatalf("moved to %q before its address was known", pick)
+	}
+	h.test.settle(t)
+	if h.test.askedFor("b1") != 1 {
+		t.Fatalf("the stand-in was looked up %d times, want once", h.test.askedFor("b1"))
+	}
+	h.after(0)
+
+	if pick, _ := h.after(returnAfter); pick != "b1" {
+		t.Errorf("picked %q, want the stand-in once it was known to share the address and had led", pick)
 	}
 }

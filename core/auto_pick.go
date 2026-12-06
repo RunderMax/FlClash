@@ -484,8 +484,9 @@ func (s *steerer) fasterLocked(group string, members []constant.Proxy, current s
 		name := member.Name()
 		key := group + "\x00" + name
 		state := health[name]
-		fit := name != current && state.ok() && state.okFor >= returnAfter && !speeds.slow(name) &&
-			purity.exitOf(name) == exit && passes(purity.levelOf(name), floor)
+		// Asking the level is what looks a node's address up; exitOf only reads it.
+		fit := name != current && state.ok() && passes(purity.levelOf(name), floor) &&
+			purity.exitOf(name) == exit && state.okFor >= returnAfter && !speeds.slow(name)
 		faster, byRate := false, false
 		if fit {
 			faster, byRate = clearlyFaster(name, current, health)
@@ -539,7 +540,10 @@ func (s *steerer) backupDueLocked(members []constant.Proxy, current string, heal
 	due := ""
 	for _, member := range members {
 		name := member.Name()
-		if name == current || !health[name].alive || speeds.slow(name) || purity.exitOf(name) != exit {
+		if name == current || !health[name].alive {
+			continue
+		}
+		if purity.levelOf(name); speeds.slow(name) || purity.exitOf(name) != exit {
 			continue
 		}
 		if now.Sub(s.asked[name]) >= backupRateEvery && (due == "" || s.asked[name].Before(s.asked[due])) {
