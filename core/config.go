@@ -210,7 +210,7 @@ func applyConfig(params *SetupParams) error {
 	currentFolders.Store(&folders)
 	currentConfig = cfg
 	steering.prepare(cfg.Proxies)
-	hub.ApplyConfig(cfg)
+	applyRouted(cfg, hub.ApplyConfig)
 	patchSelectGroup(params.SelectedMap)
 	picks.recordPicks(recordedPicksGroup, recordedPicksEvery)
 	reapplyAppRoutes(cfg.Rules)
@@ -259,7 +259,7 @@ func updateConfig(params *UpdateParams) error {
 			routeChange = routeMoved
 		}
 		general.Mode = *params.Mode
-		tunnel.SetMode(general.Mode)
+		routeTunnel(currentConfig)
 	}
 	if params.LogLevel != nil {
 		general.LogLevel = *params.LogLevel
