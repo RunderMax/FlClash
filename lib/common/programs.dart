@@ -78,11 +78,19 @@ function PackageFolder($dir) {
   if ($at -lt 1) { return (Folder $dir) }
   return (Join-Path (Split-Path -Parent $dir) $leaf.Substring(0, $at + 1))
 }
+function Launched($target, $arguments) {
+  if (-not $target -or (Split-Path -Leaf $target) -ine 'Update.exe' -or "$arguments" -notmatch '--processStart\s+"?([^"\s]+\.exe)') { return $target }
+  $name = $Matches[1]
+  $real = Get-ChildItem -LiteralPath (Split-Path -Parent $target) -Directory -Filter 'app-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { Join-Path $_.FullName $name } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if ($real) { return $real }
+  return $target
+}
 $shell = New-Object -ComObject WScript.Shell
 $apps = [ordered]@{}
 $menus = @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:PUBLIC\Desktop", [Environment]::GetFolderPath('Desktop'))
 foreach ($lnk in Get-ChildItem -Path $menus -Recurse -Filter *.lnk -ErrorAction SilentlyContinue) {
-  try { $target = $shell.CreateShortcut($lnk.FullName).TargetPath } catch { continue }
+  try { $shortcut = $shell.CreateShortcut($lnk.FullName); $target = $shortcut.TargetPath } catch { continue }
+  $target = Launched $target $shortcut.Arguments
   if (-not $target -or -not $target.ToLower().EndsWith('.exe') -or $target.StartsWith($sys, 'OrdinalIgnoreCase')) { continue }
   if ($lnk.BaseName -match '卸载|删除|uninstall|remove' -or [IO.Path]::GetFileName($target) -match 'unins|uninstall|setup|update') { continue }
   if (-not (Test-Path -LiteralPath $target)) { continue }
@@ -120,10 +128,17 @@ try {
     if ($exes.Count) { $out += [pscustomobject]@{ name = $name; icon = (Icon $exes[0].path); exes = $exes; main = $exes[0].path; folder = (PackageFolder $pkg.InstallLocation) } }
   }
 } catch {}
-foreach ($file in $running.Values) {
+$byFolder = @{}
+foreach ($entry in $out) { if ($entry.folder) { $byFolder[$entry.folder.ToLower()] = $entry } }
+foreach ($file in ($running.Values | Sort-Object)) {
   if ($claimed.ContainsKey($file.ToLower()) -or $file.StartsWith($sys, 'OrdinalIgnoreCase')) { continue }
   $exe = Exe $file $true
-  $out += [pscustomobject]@{ name = $(if ($exe.description) { $exe.description } else { [IO.Path]::GetFileNameWithoutExtension($file) }); icon = $exe.icon; exes = @($exe) }
+  $folder = Folder (Split-Path -Parent $file)
+  $owner = if ($folder) { $byFolder[$folder.ToLower()] } else { $null }
+  if ($owner) { $owner.exes = @($owner.exes) + @($exe); continue }
+  $entry = [pscustomobject]@{ name = $(if ($exe.description) { $exe.description } else { [IO.Path]::GetFileNameWithoutExtension($file) }); icon = $exe.icon; exes = @($exe); main = $file; folder = $folder }
+  if ($folder) { $byFolder[$folder.ToLower()] = $entry }
+  $out += $entry
 }
 ConvertTo-Json -InputObject $out -Depth 4 -Compress
 ''';
@@ -198,6 +213,7 @@ JSON.stringify(out);
 /// rule matches, so the Start menu's entries and what runs stand for one; a
 /// Mac lists its apps' bundles and the helper apps inside them. A bundle may
 /// leave CFBundleExecutable out, and macOS then runs the file named after it.
+/// A Squirrel shortcut starts the app through its updater.
 /// A packaged Windows app has no shortcut file; its manifest names what it runs,
 /// and its folder is cut before the version an update changes.
 Future<List<ProgramGroup>> listPrograms(String iconDir) async {

@@ -23,8 +23,11 @@ const (
 	autoSpeedURL      = "https://speed.cloudflare.com/__down?bytes=8000000"
 	autoSpeedDuration = 4 * time.Second
 	autoSpeedEvery    = 30 * time.Minute
-	speedKeep         = time.Hour
 	slowRate          = 500 * 1000
+	slowRateGood      = 150 * 1000
+
+	speedKeep    = time.Hour
+	speedKeepAll = 2 * time.Hour
 )
 
 type SpeedParams struct {
@@ -69,11 +72,31 @@ func (b *speedBook) record(node string, rate int64) {
 	b.rates[node] = speedReading{rate: rate, at: time.Now()}
 }
 
+// A reading stands until the node is rated again, not until it grows old.
 func (b *speedBook) slow(node string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	reading, ok := b.rates[node]
-	return ok && time.Since(reading.at) < speedKeep && reading.rate < slowRate
+	return ok && reading.rate < slowRateOf(node)
+}
+
+func (b *speedBook) due(node string, keep time.Duration, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reading, ok := b.rates[node]
+	if !ok || reading.rate >= slowRateOf(node) || now.Sub(reading.at) < keep {
+		return false
+	}
+	reading.at = now
+	b.rates[node] = reading
+	return true
+}
+
+var slowRateOf = func(node string) int64 {
+	if purity.levelOf(node) == purityGood {
+		return slowRateGood
+	}
+	return slowRate
 }
 
 func runSpeedTest(name, url string, limit time.Duration) *SpeedResult {

@@ -1,6 +1,8 @@
 package core
 
 import (
+	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -114,5 +116,76 @@ func TestRoutedAppIsTheProgramItselfOutsideEveryFolder(t *testing.T) {
 	}
 	if got := routedApp("curl", "/usr/bin/curl"); got != "curl" {
 		t.Errorf("a loose program = %q, want itself", got)
+	}
+}
+
+func TestALaneRoutedByItsUserIsFoundAndItsConnectionsClosedWithItsRoute(t *testing.T) {
+	home := t.TempDir()
+	previous := constant.Path.HomeDir()
+	constant.SetHomeDir(home)
+	t.Cleanup(func() { constant.SetHomeDir(previous) })
+	profile := `proxies:
+  - {name: a, type: socks5, server: 127.0.0.1, port: 1080}
+proxy-groups:
+  - {name: g, type: select, proxies: [a]}
+rules:
+  - MATCH,g
+x-sloth-app-routes: {at: 0, routes: {"@SLOTHIVE ChatGPT": a, Muse: DIRECT}, sites: {"@SLOTHIVE ChatGPT": ["IN-USER,slothive-chatgpt"]}}
+`
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(profile), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := loadSetupConfig(&SetupParams{})
+	if err != nil {
+		t.Fatalf("loadSetupConfig = %v", err)
+	}
+
+	routes := appRoutesOf(cfg.Rules)
+	want := map[string]string{inUserRoute + "slothive-chatgpt": "a", "Muse": "DIRECT"}
+	if !reflect.DeepEqual(routes, want) {
+		t.Fatalf("routes = %v, want %v", routes, want)
+	}
+
+	lane := track(t, &constant.Metadata{InUser: "slothive-chatgpt", Process: "python"}, "a")
+	otherLane := track(t, &constant.Metadata{InUser: "slothive-search", Process: "python"}, "a")
+	app := track(t, &constant.Metadata{Process: "slothive-chatgpt"}, "a")
+	closeAppConnections(changedApps(map[string]string{inUserRoute + "slothive-chatgpt": "DIRECT"}, routes))
+
+	if !lane.closed {
+		t.Error("a connection of the lane whose route changed was left open")
+	}
+	if otherLane.closed || app.closed {
+		t.Errorf("closed beyond the lane: another lane %v, a program of the lane's name %v", otherLane.closed, app.closed)
+	}
+}
+
+func TestAppOfFindsAProgramNeverLookedUpAndCountsItWithItsApp(t *testing.T) {
+	folders := appFolders{{prefix: "/applications/muse.app/", app: "Muse"}}
+	currentFolders.Store(&folders)
+	previous := findProcessName
+	t.Cleanup(func() {
+		currentFolders.Store(nil)
+		findProcessName = previous
+	})
+	path := ""
+	findProcessName = func(string, netip.Addr, int) (uint32, string, error) {
+		if path == "" {
+			return 0, "", errors.New("not found")
+		}
+		return 0, path, nil
+	}
+	metadata := &constant.Metadata{NetWork: constant.TCP, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: 50000}
+
+	path = "/Applications/Muse.app/Contents/Frameworks/Muse Helper"
+	if got := appOf(metadata); got != "Muse" {
+		t.Errorf("a helper never looked up = %q, want its app", got)
+	}
+	path = "/usr/bin/curl"
+	if got := appOf(metadata); got != "curl" {
+		t.Errorf("a loose program never looked up = %q, want itself", got)
+	}
+	path = ""
+	if got := appOf(metadata); got != "" {
+		t.Errorf("a connection of no findable program = %q, want none", got)
 	}
 }
