@@ -2,8 +2,13 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+	"strings"
+
+	"github.com/gofrs/uuid/v5"
 	"math"
 	"net/http"
 	"os"
@@ -373,32 +378,117 @@ func TestTheNodeInUseIsRatedWhenTakenUpAndThenAtIntervals(t *testing.T) {
 	s := &steerer{rated: map[string]ratedNode{}}
 	start := time.Unix(1000, 0)
 
-	if !s.rateDueLocked("g", "a", start) {
+	if !s.rateDueLocked("g", "a", start, false) {
 		t.Error("a node just taken up was not rated")
 	}
-	if s.rateDueLocked("g", "a", start.Add(autoSpeedEvery-time.Second)) {
+	if s.rateDueLocked("g", "a", start.Add(autoSpeedEvery-time.Second), false) {
 		t.Error("a node was rated again before its time")
 	}
-	if !s.rateDueLocked("g", "b", start.Add(time.Minute)) {
+	if !s.rateDueLocked("g", "b", start.Add(time.Minute), false) {
 		t.Error("the node moved to was not rated")
 	}
-	if !s.rateDueLocked("g", "b", start.Add(time.Minute+autoSpeedEvery)) {
+	if !s.rateDueLocked("g", "b", start.Add(time.Minute+autoSpeedEvery), false) {
 		t.Error("a node long in use was not rated again")
 	}
-	if s.rateDueLocked("g", "", start) {
+	later := start.Add(time.Minute + autoSpeedEvery)
+	if s.rateDueLocked("g", "b", later.Add(speedKeepAll-time.Second), true) {
+		t.Error("a node was rated at the usual pace though every one on its address is slow")
+	}
+	if s.rateDueLocked("g", "", start, false) {
 		t.Error("no node was rated")
 	}
 }
 
-func TestSpeedBookCallsANodeSlowOnlyWhileItsReadingIsFresh(t *testing.T) {
+func useSlowRates(t *testing.T, good ...string) {
+	t.Helper()
+	previous := slowRateOf
+	slowRateOf = func(node string) int64 {
+		if slices.Contains(good, node) {
+			return slowRateGood
+		}
+		return slowRate
+	}
+	t.Cleanup(func() { slowRateOf = previous })
+}
+
+func TestSpeedBookHoldsANodeSlowUntilItIsRatedAgain(t *testing.T) {
+	useSlowRates(t, "home")
+	long := time.Now().Add(-24 * time.Hour)
 	book := &speedBook{rates: map[string]speedReading{
-		"slow":  {rate: slowRate - 1, at: time.Now()},
-		"quick": {rate: slowRate, at: time.Now()},
-		"stale": {rate: 1, at: time.Now().Add(-speedKeep)},
+		"slow":  {rate: slowRate - 1, at: long},
+		"quick": {rate: slowRate, at: long},
+		"home":  {rate: slowRateGood, at: long},
+		"crawl": {rate: slowRateGood - 1, at: long},
+	}}
+	slowRateOf = func(node string) int64 {
+		if node == "home" || node == "crawl" {
+			return slowRateGood
+		}
+		return slowRate
+	}
+
+	if !book.slow("slow") || book.slow("quick") || book.slow("unrated") {
+		t.Errorf("slow = %v quick = %v unrated = %v, want a reading to stand however old", book.slow("slow"), book.slow("quick"), book.slow("unrated"))
+	}
+	if book.slow("home") || !book.slow("crawl") {
+		t.Errorf("home = %v crawl = %v, want a good node held to the lower rate", book.slow("home"), book.slow("crawl"))
+	}
+}
+
+func TestASlowNodeComesDueForRatingOnceAndStartsItsWaitAnew(t *testing.T) {
+	useSlowRates(t)
+	now := time.Unix(100000, 0)
+	book := &speedBook{rates: map[string]speedReading{
+		"slow":  {rate: 1, at: now.Add(-speedKeep)},
+		"fresh": {rate: 1, at: now.Add(-speedKeep + time.Second)},
+		"quick": {rate: slowRate, at: now.Add(-24 * time.Hour)},
 	}}
 
-	if !book.slow("slow") || book.slow("quick") || book.slow("stale") || book.slow("unrated") {
-		t.Errorf("slow = %v quick = %v stale = %v unrated = %v", book.slow("slow"), book.slow("quick"), book.slow("stale"), book.slow("unrated"))
+	if !book.due("slow", speedKeep, now) {
+		t.Error("a slow node that has waited was not due")
+	}
+	if book.due("slow", speedKeep, now.Add(time.Minute)) {
+		t.Error("a node just taken for rating was due again")
+	}
+	if book.due("slow", speedKeepAll, now.Add(speedKeep)) {
+		t.Error("a node was due at the usual wait though told to wait longer")
+	}
+	if book.due("fresh", speedKeep, now) || book.due("quick", speedKeep, now) || book.due("unrated", speedKeep, now) {
+		t.Error("a node not yet waited out, not slow, or never rated was due")
+	}
+	if !book.slow("slow") {
+		t.Error("a node taken for rating stopped counting as slow before its rating came in")
+	}
+}
+
+func TestEverySlowLooksOnlyAtTheAddressInUse(t *testing.T) {
+	useSlowRates(t)
+	test := useTestPurity(t)
+	for _, node := range []string{"a", "b"} {
+		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "hosting"})
+	}
+	test.know("other", "2.2.2.2", time.Minute, ipVerdict{Type: "hosting"})
+	previous := speeds
+	t.Cleanup(func() { speeds = previous })
+	group := members(stubMember{name: "a"}, stubMember{name: "b"}, stubMember{name: "other"})
+	rated := func(rates map[string]int64) {
+		speeds = &speedBook{rates: map[string]speedReading{}}
+		for node, rate := range rates {
+			speeds.rates[node] = speedReading{rate: rate, at: time.Now()}
+		}
+	}
+
+	rated(map[string]int64{"a": 1, "b": 1})
+	if !everySlow(group, "a") {
+		t.Error("every node on the address is slow, a quick one elsewhere aside")
+	}
+	rated(map[string]int64{"a": 1})
+	if everySlow(group, "a") {
+		t.Error("a node on the address not yet rated counted as slow")
+	}
+	rated(map[string]int64{"b": 1})
+	if everySlow(group, "a") {
+		t.Error("the node in use is not slow")
 	}
 }
 
@@ -469,5 +559,199 @@ rules:
 	s.prepare(cfg.Proxies)
 	if got := line.Now(); got != "a" {
 		t.Errorf("line on %q, want the new main line left to be taken up", got)
+	}
+}
+
+// steerHarness loads a picks group of the given nodes, all up and all known
+// good on one address, with checks and address lookups under the test's hand.
+type steerHarness struct {
+	s     *steerer
+	line  *outboundgroup.Selector
+	alive map[string]bool
+	exits map[string]string
+	test  *testPurity
+}
+
+func newSteerHarness(t *testing.T, nodes ...string) *steerHarness {
+	t.Helper()
+	keepTunnel(t)
+	home := t.TempDir()
+	previous := constant.Path.HomeDir()
+	constant.SetHomeDir(home)
+	t.Cleanup(func() { constant.SetHomeDir(previous) })
+	var proxies strings.Builder
+	for i, node := range nodes {
+		fmt.Fprintf(&proxies, "  - {name: %s, type: socks5, server: 127.0.0.1, port: %d}\n", node, 1080+i)
+	}
+	profile := "proxies:\n" + proxies.String() + "proxy-groups:\n  - {name: g, type: select, proxies: [" + nodes[0] + "]}\nrules:\n  - MATCH,g\n" +
+		fastestGroupKey + ": {name: Sloth Pick, type: url-test, proxies: [" + strings.Join(nodes, ", ") + "]}\n"
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(profile), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, err := loadSetupConfig(&SetupParams{})
+	if err != nil {
+		t.Fatalf("loadSetupConfig = %v", err)
+	}
+	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
+	h := &steerHarness{alive: map[string]bool{}, exits: map[string]string{}, test: useTestPurity(t)}
+	for _, node := range nodes {
+		h.alive[node], h.exits[node] = true, "1.1.1.1"
+	}
+	previousTest, previousCheck, previousExit, previousSpeeds := testMembers, memberCheck, lookupNodeExit, speeds
+	speeds = &speedBook{rates: map[string]speedReading{}}
+	testMembers = func([]constant.Proxy, string) {}
+	memberCheck = func(member constant.Proxy, _ string) (bool, uint16) {
+		if !h.alive[member.Name()] {
+			return false, math.MaxUint16
+		}
+		return true, 100
+	}
+	lookupNodeExit = func(node string) nodeExit { return nodeExit{ip: h.exits[node]} }
+	t.Cleanup(func() {
+		testMembers, memberCheck, lookupNodeExit, speeds = previousTest, previousCheck, previousExit, previousSpeeds
+	})
+	h.s = &steerer{poke: make(chan struct{}, 8), started: true}
+	h.s.reset(cfg.Proxies)
+	h.s.rated[slothPickGroup] = ratedNode{node: nodes[0], at: time.Now()}
+	h.line, _ = lineMembers(slothPickGroup)
+	return h
+}
+
+func (h *steerHarness) knowAll(t *testing.T, kind string, nodes ...string) {
+	t.Helper()
+	for _, node := range nodes {
+		h.test.know(node, h.exits[node], time.Minute, ipVerdict{Type: kind})
+	}
+}
+
+// steer runs one round with a fresh check of every member; the one in use,
+// when down, has been so for long enough to be left.
+func (h *steerHarness) steer() {
+	h.s.mu.Lock()
+	h.s.tested = map[string]time.Time{}
+	for key := range h.s.bad {
+		h.s.bad[key] = time.Now().Add(-time.Hour)
+	}
+	h.s.mu.Unlock()
+	h.s.steer()
+}
+
+func TestSteerPassesOverAStandInWhoseAddressIsNoLongerTheSame(t *testing.T) {
+	for name, seen := range map[string]string{"changed": "9.9.9.9", "not to be seen": ""} {
+		t.Run(name, func(t *testing.T) {
+			h := newSteerHarness(t, "main", "b1", "b2")
+			h.knowAll(t, "residential", "main", "b1", "b2")
+			h.steer()
+			if got := h.line.Now(); got != "main" {
+				t.Fatalf("line on %q, want the main line to start with", got)
+			}
+
+			h.alive["main"] = false
+			h.exits["b1"] = seen
+			h.steer()
+			h.steer()
+
+			if got := h.line.Now(); got != "b2" {
+				t.Errorf("line on %q, want the second stand-in in the round the first was refused", got)
+			}
+			if seen != "" && purity.exitOf("b1") == "1.1.1.1" {
+				t.Error("the first stand-in kept its old address on record")
+			}
+		})
+	}
+}
+
+func TestSteerTakesNoNodeAsInUseBeforeAnyIsKnownClean(t *testing.T) {
+	h := newSteerHarness(t, "dc", "home")
+	h.exits["dc"], h.exits["home"] = "4.4.4.4", "1.1.1.1"
+
+	h.steer()
+	if pin, ok := h.s.pinned[slothPickGroup]; ok {
+		t.Fatalf("%q taken as in use while no node is known clean", pin)
+	}
+
+	h.test.know("dc", "4.4.4.4", time.Minute, ipVerdict{Type: "hosting"})
+	h.test.know("home", "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
+	h.steer()
+	if got := h.line.Now(); got != "home" {
+		t.Errorf("line on %q, want the first clean node, not the first member held to its address", got)
+	}
+}
+
+type lineTracker struct {
+	statistic.Tracker
+	info   *statistic.TrackerInfo
+	closed bool
+}
+
+func (c *lineTracker) ID() string                   { return c.info.UUID.String() }
+func (c *lineTracker) Info() *statistic.TrackerInfo { return c.info }
+func (c *lineTracker) Close() error                 { c.closed = true; return nil }
+
+func track(t *testing.T, metadata *constant.Metadata, chain ...string) *lineTracker {
+	t.Helper()
+	id, _ := uuid.NewV4()
+	if metadata == nil {
+		metadata = &constant.Metadata{}
+	}
+	tracker := &lineTracker{info: &statistic.TrackerInfo{UUID: id, Metadata: metadata, Chain: chain}}
+	statistic.DefaultManager.Join(tracker)
+	t.Cleanup(func() { statistic.DefaultManager.Leave(tracker) })
+	return tracker
+}
+
+func TestSteerClosesWhatIsOpenOnAFailingNodeAndOnThatLineOnly(t *testing.T) {
+	h := newSteerHarness(t, "main", "b1")
+	h.knowAll(t, "residential", "main", "b1")
+	h.steer()
+	line := lineOf(slothPickGroup)
+	own := track(t, nil, "main", line, slothPickGroup, "g")
+	otherLine := track(t, nil, "main", lineOf(appPickGroupPrefix+"Muse"), appPickGroupPrefix+"Muse")
+	direct := track(t, nil, "main", "g")
+	otherNode := track(t, nil, "b1", line, slothPickGroup)
+
+	h.alive["main"] = false
+	h.steer()
+	h.steer()
+
+	if got := h.line.Now(); got != "b1" {
+		t.Fatalf("line on %q, want the stand-in", got)
+	}
+	if !own.closed {
+		t.Error("a connection left open on the failing node of this line")
+	}
+	if otherLine.closed || direct.closed || otherNode.closed {
+		t.Errorf("closed beyond this line and that node: other line %v, picked by hand %v, other node %v", otherLine.closed, direct.closed, otherNode.closed)
+	}
+}
+
+func TestSteerLeavesOpenWhatRunsOnANodeItOnlyReturnsFrom(t *testing.T) {
+	h := newSteerHarness(t, "main", "b1")
+	h.knowAll(t, "residential", "main", "b1")
+	h.steer()
+	h.alive["main"] = false
+	h.steer()
+	h.steer()
+	if got := h.line.Now(); got != "b1" {
+		t.Fatalf("line on %q, want the stand-in", got)
+	}
+	onStandIn := track(t, nil, "b1", lineOf(slothPickGroup), slothPickGroup)
+
+	h.alive["main"] = true
+	h.s.mu.Lock()
+	h.s.tested = map[string]time.Time{}
+	h.s.mu.Unlock()
+	h.s.steer()
+	h.s.mu.Lock()
+	h.s.up[slothPickGroup+"\x00main"] = time.Now().Add(-returnAfter)
+	h.s.tested = map[string]time.Time{}
+	h.s.mu.Unlock()
+	h.s.steer()
+
+	if got := h.line.Now(); got != "main" {
+		t.Fatalf("line on %q, want the return to the main line", got)
+	}
+	if onStandIn.closed {
+		t.Error("a connection on a working stand-in was cut by the return")
 	}
 }

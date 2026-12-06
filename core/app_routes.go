@@ -1,6 +1,7 @@
 package core
 
 import (
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -233,14 +234,22 @@ func reapplyAppRoutes(rules []constant.Rule) {
 	}
 }
 
+// Marks a route by proxy user, which no app's name can be taken for.
+const inUserRoute = "\x00user:"
+
 func appRoutesOf(rules []constant.Rule) map[string]string {
 	routes := map[string]string{}
 	for _, rule := range rules {
-		if rule.RuleType() != constant.ProcessName {
+		key := rule.Payload()
+		switch rule.RuleType() {
+		case constant.ProcessName:
+		case constant.InUser:
+			key = inUserRoute + key
+		default:
 			continue
 		}
-		if _, seen := routes[rule.Payload()]; !seen {
-			routes[rule.Payload()] = rule.Adapter()
+		if _, seen := routes[key]; !seen {
+			routes[key] = rule.Adapter()
 		}
 	}
 	return routes
@@ -263,7 +272,8 @@ func changedApps(before, after map[string]string) map[string]bool {
 
 func closeAppConnections(apps map[string]bool) {
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
-		if apps[appOf(c.Info().Metadata)] {
+		metadata := c.Info().Metadata
+		if apps[appOf(metadata)] || (metadata != nil && metadata.InUser != "" && apps[inUserRoute+metadata.InUser]) {
 			_ = c.Close()
 		}
 		return true
@@ -279,6 +289,14 @@ func appOf(metadata *constant.Metadata) string {
 		return routedApp(metadata.Process, metadata.ProcessPath)
 	}
 	lookup := *metadata
-	name, _ := process.FindPackageName(&lookup)
-	return name
+	if name, _ := process.FindPackageName(&lookup); name != "" {
+		return routedApp(name, lookup.ProcessPath)
+	}
+	_, path, err := findProcessName(metadata.NetWork.String(), metadata.SrcIP, int(metadata.SrcPort))
+	if err != nil || path == "" {
+		return ""
+	}
+	return routedApp(filepath.Base(path), path)
 }
+
+var findProcessName = process.FindProcessName

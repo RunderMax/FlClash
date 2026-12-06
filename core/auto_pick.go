@@ -11,6 +11,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 // The host names its picks groups so; a url-test one among them is steered to
@@ -123,7 +124,7 @@ func sameExitNow(current, target string) bool {
 	}
 	seen := lookupNodeExit(target).ip
 	if seen != "" && seen != purity.exitOf(target) {
-		go purity.checkAddress(target, seen)
+		purity.observe(target, seen)
 	}
 	return seen == exit
 }
@@ -189,19 +190,30 @@ func (s *steerer) steer() {
 		}
 		s.mu.Lock()
 		pinned := s.pinned[name]
+		if !slices.ContainsFunc(members, func(member constant.Proxy) bool { return member.Name() == pinned }) {
+			pinned = ""
+			delete(s.pinned, name)
+		}
 		applied := s.applied[name] && line.Now() == pinned
 		now := time.Now()
 		health := s.healthLocked(name, members, url, now)
-		rate := s.rateDueLocked(name, pinned, now)
+		allSlow := everySlow(members, pinned)
+		rate := s.rateDueLocked(name, pinned, now, allSlow)
 		s.mu.Unlock()
 		if rate {
 			go s.rateNode(pinned)
 		}
-		target := nextPick(members, url, pinned, health, pickFloor(name), speeds.slow)
-		if applied && target == pinned {
-			continue
+		s.rerateSlow(members, pinned, allSlow, now)
+		picks, failing := nextPicks(members, url, pinned, health, pickFloor(name), speeds.slow)
+		target := pinned
+		for _, pick := range picks {
+			if sameExitNow(pinned, pick) {
+				target = pick
+				break
+			}
 		}
-		if target != pinned && !sameExitNow(pinned, target) {
+		// Taken as in use unchecked, the first member would hold the line.
+		if target == "" || (applied && target == pinned) {
 			continue
 		}
 		s.mu.Lock()
@@ -209,15 +221,16 @@ func (s *steerer) steer() {
 			s.mu.Unlock()
 			return
 		}
-		if target == "" {
-			target = line.Now()
-		}
 		selectMu.Lock()
 		_ = line.Set(target)
 		selectMu.Unlock()
 		s.pinned[name] = target
 		s.applied[name] = true
 		s.mu.Unlock()
+		// One left only to return to an earlier node may finish where it is.
+		if failing && pinned != "" && target != pinned {
+			closeLineConnections(lineOf(name), pinned)
+		}
 		changed = true
 	}
 	if changed {
@@ -253,19 +266,63 @@ type ratedNode struct {
 	at   time.Time
 }
 
-func (s *steerer) rateDueLocked(group, current string, now time.Time) bool {
+func (s *steerer) rateDueLocked(group, current string, now time.Time, allSlow bool) bool {
+	every := autoSpeedEvery
+	if allSlow {
+		every = speedKeepAll
+	}
 	last := s.rated[group]
-	if current == "" || (last.node == current && now.Sub(last.at) < autoSpeedEvery) {
+	if current == "" || (last.node == current && now.Sub(last.at) < every) {
 		return false
 	}
 	s.rated[group] = ratedNode{node: current, at: now}
 	return true
 }
 
+func everySlow(members []constant.Proxy, current string) bool {
+	exit := purity.exitOf(current)
+	if current == "" || exit == "" || !speeds.slow(current) {
+		return false
+	}
+	for _, member := range members {
+		if purity.exitOf(member.Name()) == exit && !speeds.slow(member.Name()) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *steerer) rerateSlow(members []constant.Proxy, current string, allSlow bool, now time.Time) {
+	keep := speedKeep
+	if allSlow {
+		keep = speedKeepAll
+	}
+	for _, member := range members {
+		if name := member.Name(); name != current && speeds.due(name, keep, now) {
+			go s.rateNode(name)
+		}
+	}
+}
+
+// Other groups' and apps' connections through the node are not this line's.
+func closeLineConnections(line, node string) {
+	statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
+		chain := tracker.Info().Chain
+		if len(chain) > 0 && chain[0] == node && slices.Contains(chain, line) {
+			_ = tracker.Close()
+		}
+		return true
+	})
+}
+
 func (s *steerer) rateNode(node string) {
 	if result := runSpeedTest(node, autoSpeedURL, autoSpeedDuration); result.Error == "" {
 		s.nudge()
 	}
+}
+
+var memberCheck = func(member constant.Proxy, url string) (alive bool, delay uint16) {
+	return member.AliveForTestUrl(url), member.LastDelayForTestUrl(url)
 }
 
 // How a member fares at each check, and for how long without a change.
@@ -282,8 +339,8 @@ func (s *steerer) healthLocked(group string, members []constant.Proxy, url strin
 	health := make(map[string]memberHealth, len(members))
 	for _, member := range members {
 		key := group + "\x00" + member.Name()
-		state := memberHealth{alive: member.AliveForTestUrl(url)}
-		state.slow = state.alive && member.LastDelayForTestUrl(url) >= slowDelay
+		alive, delay := memberCheck(member, url)
+		state := memberHealth{alive: alive, slow: alive && delay >= slowDelay}
 		since, lapsed := s.up, s.bad
 		if !state.ok() {
 			since, lapsed = s.bad, s.up
@@ -304,19 +361,30 @@ func (s *steerer) healthLocked(group string, members []constant.Proxy, url strin
 
 // The user's order ranks the members, the main line first.
 func nextPick(members []constant.Proxy, url, current string, health map[string]memberHealth, floor purityLevel, slowRated func(string) bool) string {
+	if picks, _ := nextPicks(members, url, current, health, floor, slowRated); len(picks) > 0 {
+		return picks[0]
+	}
+	return current
+}
+
+// The members to move to, best first; none means a stay.
+func nextPicks(members []constant.Proxy, url, current string, health map[string]memberHealth, floor purityLevel, slowRated func(string) bool) (picks []string, failing bool) {
 	at := slices.IndexFunc(members, func(member constant.Proxy) bool { return member.Name() == current })
 	if at < 0 {
-		return firstClean(members, url, floor)
+		if first := firstClean(members, url, floor); first != "" {
+			picks = []string{first}
+		}
+		return picks, false
 	}
 	level := purity.levelOf(current)
 	clean := level == purityUnknown || passes(level, floor)
 	own := health[current]
-	failing := !clean || slowRated(current) ||
+	failing = !clean || slowRated(current) ||
 		(!own.alive && own.badFor >= leaveDeadAfter) || own.badFor >= leaveSlowAfter
 	// Sites see the address, so no move ever changes it.
 	exit := purity.exitOf(current)
 	if exit == "" {
-		return current
+		return nil, failing
 	}
 	for i, member := range members {
 		name := member.Name()
@@ -329,9 +397,9 @@ func nextPick(members []constant.Proxy, url, current string, health map[string]m
 		if purity.exitOf(name) != exit || (!failing && health[name].okFor < returnAfter) {
 			continue
 		}
-		return name
+		picks = append(picks, name)
 	}
-	return current
+	return picks, failing
 }
 
 // A group takes what its app's guard lets through, a good node ahead of the rest.
@@ -363,7 +431,7 @@ func firstClean(members []constant.Proxy, url string, floor purityLevel) string 
 
 func firstAt(members []constant.Proxy, url string, level purityLevel) string {
 	for _, member := range members {
-		if purity.levelOf(member.Name()) == level && member.AliveForTestUrl(url) {
+		if alive, _ := memberCheck(member, url); alive && purity.levelOf(member.Name()) == level {
 			return member.Name()
 		}
 	}

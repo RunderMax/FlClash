@@ -1415,6 +1415,13 @@ class _TargetsPageState extends ConsumerState<_TargetsPage> {
       appExitsProvider.select((state) => state.value?[widget.packageName]),
     );
     final query = SearchQuery(_query);
+    final switches = _switches(
+      ownPicks: current == _ownPicks,
+      auto: auto,
+      guarded: guarded,
+      guardAll: guardAll,
+      takesNormal: takesNormal,
+    );
     final shownGroups = [
       for (final group in groups)
         if (group.hidden != true && group.name != GroupName.GLOBAL.name) group,
@@ -1490,18 +1497,12 @@ class _TargetsPageState extends ConsumerState<_TargetsPage> {
                       choices: fixed,
                       current: current,
                     ),
-                    SliverToBoxAdapter(
-                      child: ListHeader(title: appLocalizations.settings),
-                    ),
-                    _SwitchList(
-                      items: _switches(
-                        ownPicks: current == _ownPicks,
-                        auto: auto,
-                        guarded: guarded,
-                        guardAll: guardAll,
-                        takesNormal: takesNormal,
+                    if (switches.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: ListHeader(title: appLocalizations.settings),
                       ),
-                    ),
+                      _SwitchList(items: switches),
+                    ],
                     if (current == _ownPicks && picks.isNotEmpty) ...[
                       SliverToBoxAdapter(
                         child: ListHeader(title: appLocalizations.appPickNodes),
