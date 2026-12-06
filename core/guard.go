@@ -8,6 +8,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/rules/common"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"go.yaml.in/yaml/v3"
@@ -89,6 +90,36 @@ func armGuard(cfg *config.Config) {
 	for name, rules := range cfg.SubRules {
 		cfg.SubRules[name] = guardedRules(rules)
 	}
+}
+
+// The REJECT takes UDP a node cannot carry, which mihomo would send out direct.
+func globalRules() []constant.Rule {
+	return guardedRules([]constant.Rule{common.NewMatch("GLOBAL"), common.NewMatch("REJECT")})
+}
+
+func guardsGlobal(mode tunnel.TunnelMode) bool {
+	return mode == tunnel.Global && currentGuard.Load() != nil
+}
+
+func routeTunnel(cfg *config.Config) {
+	if guardsGlobal(cfg.General.Mode) {
+		tunnel.UpdateRules(globalRules(), map[string][]constant.Rule{}, cfg.RuleProviders)
+		tunnel.SetMode(tunnel.Rule)
+		return
+	}
+	tunnel.UpdateRules(cfg.Rules, cfg.SubRules, cfg.RuleProviders)
+	tunnel.SetMode(cfg.General.Mode)
+}
+
+func applyRouted(cfg *config.Config, apply func(*config.Config)) {
+	if !guardsGlobal(cfg.General.Mode) {
+		apply(cfg)
+		return
+	}
+	rules, subRules := cfg.Rules, cfg.SubRules
+	cfg.Rules, cfg.SubRules, cfg.General.Mode = globalRules(), map[string][]constant.Rule{}, tunnel.Rule
+	apply(cfg)
+	cfg.Rules, cfg.SubRules, cfg.General.Mode = rules, subRules, tunnel.Global
 }
 
 func guardedRules(rules []constant.Rule) []constant.Rule {
@@ -233,7 +264,9 @@ func warmGuard(state *guardState, rules []constant.Rule) {
 			}
 		}
 	}
-	if state.all {
+	if state.all && guardsGlobal(currentConfig.General.Mode) {
+		warm("GLOBAL")
+	} else if state.all {
 		for i := len(rules) - 1; i >= 0; i-- {
 			if rules[i].RuleType() == constant.MATCH {
 				warm(rules[i].Adapter())
