@@ -500,6 +500,7 @@
   "dnsHijacking": "Secuestro de DNS",
   "coreStatus": "Estado del núcleo",
   "appendSystemDns": "Añadir DNS del sistema",
+  "appendSystemDnsDesc": "Solo sitios directos. Las consultas llegan a tu operador sin cifrar",
   "editRule": "Editar regla",
   "extendMode": "Modo de extensión",
   "standardModeDesc": "Modo estándar: añade reglas sobre el perfil",

@@ -363,6 +363,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "appRoutesTest": MessageLookupByLibrary.simpleMessage("속도 측정"),
     "appendSystemDns": MessageLookupByLibrary.simpleMessage("시스템 DNS 추가"),
+    "appendSystemDnsDesc": MessageLookupByLibrary.simpleMessage(
+      "직접 연결 사이트에만 사용. 조회가 암호화 없이 통신사에 전달됩니다",
+    ),
     "applied": MessageLookupByLibrary.simpleMessage("적용했습니다"),
     "applyNow": MessageLookupByLibrary.simpleMessage("지금 적용"),
     "arguments": MessageLookupByLibrary.simpleMessage("인수"),

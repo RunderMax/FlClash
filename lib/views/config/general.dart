@@ -362,6 +362,7 @@ class GeneralView extends ConsumerWidget {
       ConfigToggleItem(
         key: const ValueKey(#appendSystemDns),
         title: (l) => l.appendSystemDns,
+        subtitle: (l) => l.appendSystemDnsDesc,
         selector: networkSettingProvider.select(
           (state) => state.appendSystemDns,
         ),

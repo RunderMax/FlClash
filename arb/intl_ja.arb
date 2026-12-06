@@ -500,6 +500,7 @@
   "dnsHijacking": "DNSハイジャック",
   "coreStatus": "コアの状態",
   "appendSystemDns": "システムDNSを追加",
+  "appendSystemDnsDesc": "直接接続のサイトのみ。問い合わせは暗号化されず通信事業者に届きます",
   "editRule": "ルールを編集",
   "extendMode": "拡張モード",
   "standardModeDesc": "標準モード：プロファイルにルールを追加します",

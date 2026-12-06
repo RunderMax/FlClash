@@ -500,6 +500,7 @@
   "dnsHijacking": "DNS hijacking",
   "coreStatus": "Core status",
   "appendSystemDns": "Append system DNS",
+  "appendSystemDnsDesc": "Direct sites only. Lookups reach your network provider unencrypted",
   "editRule": "Edit rule",
   "extendMode": "Extend mode",
   "standardModeDesc": "Standard mode: adds rules on top of the profile",

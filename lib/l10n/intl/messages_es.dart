@@ -441,6 +441,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "appendSystemDns": MessageLookupByLibrary.simpleMessage(
       "Añadir DNS del sistema",
     ),
+    "appendSystemDnsDesc": MessageLookupByLibrary.simpleMessage(
+      "Solo sitios directos. Las consultas llegan a tu operador sin cifrar",
+    ),
     "applied": MessageLookupByLibrary.simpleMessage("Aplicado"),
     "applyNow": MessageLookupByLibrary.simpleMessage("Aplicar ahora"),
     "arguments": MessageLookupByLibrary.simpleMessage("Argumentos"),

@@ -350,6 +350,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "appRoutesTest": MessageLookupByLibrary.simpleMessage("测速"),
     "appendSystemDns": MessageLookupByLibrary.simpleMessage("追加系统DNS"),
+    "appendSystemDnsDesc": MessageLookupByLibrary.simpleMessage(
+      "只用于直连的网站，查询会明文发给运营商",
+    ),
     "applied": MessageLookupByLibrary.simpleMessage("已应用"),
     "applyNow": MessageLookupByLibrary.simpleMessage("立即应用"),
     "arguments": MessageLookupByLibrary.simpleMessage("参数"),
