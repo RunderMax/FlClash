@@ -28,8 +28,13 @@ const baselineDnsOverrideKeys = {
 const baselineDns = Dns(
   enable: true,
   enhancedMode: DnsMode.fakeIp,
-  nameserver: ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'],
+  nameserver: domesticDns,
 );
+const domesticDns = [
+  'https://doh.pub/dns-query',
+  'https://dns.alidns.com/dns-query',
+];
+const privateDns = ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'];
 const defaultGeoXUrl = {
   GeoResource.MMDB:
       'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb',
@@ -1513,6 +1518,45 @@ Map<String, dynamic> mergeDnsOverride(
         : value;
   }
   return merged;
+}
+
+bool _hasServers(Object? value) => value is List && value.isNotEmpty;
+
+/// Whatever servers the profile named, proxied sites are looked up abroad.
+Map<String, dynamic> withPrivateDns(Map<String, dynamic> raw) {
+  return {
+    ...raw,
+    DnsOverrideKey.respectRules.path: true,
+    DnsOverrideKey.nameserver.path: privateDns,
+    DnsOverrideKey.fallback.path: const <String>[],
+    for (final key in [
+      DnsOverrideKey.directNameserver,
+      DnsOverrideKey.proxyServerNameserver,
+    ])
+      if (!_hasServers(raw[key.path])) key.path: domesticDns,
+  };
+}
+
+/// mihomo refuses `respect-rules` without servers for the nodes' own hosts.
+Map<String, dynamic> withNodeDns(Map<String, dynamic> raw) {
+  final key = DnsOverrideKey.proxyServerNameserver.path;
+  if (raw[DnsOverrideKey.respectRules.path] != true || _hasServers(raw[key])) {
+    return raw;
+  }
+  return {...raw, key: domesticDns};
+}
+
+Map<String, dynamic> withSystemDns(Map<String, dynamic> raw) {
+  const systemDns = 'system://';
+  final key = DnsOverrideKey.directNameserver.path;
+  final servers = [...?(raw[key] as List?)?.cast<String>()];
+  if (servers.contains(systemDns)) {
+    return raw;
+  }
+  return {
+    ...raw,
+    key: [...servers, systemDns],
+  };
 }
 
 @freezed

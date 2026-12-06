@@ -364,6 +364,9 @@ class MessageLookup extends MessageLookupByLibrary {
     ),
     "appRoutesTest": MessageLookupByLibrary.simpleMessage("速度を測る"),
     "appendSystemDns": MessageLookupByLibrary.simpleMessage("システムDNSを追加"),
+    "appendSystemDnsDesc": MessageLookupByLibrary.simpleMessage(
+      "直接接続のサイトのみ。問い合わせは暗号化されず通信事業者に届きます",
+    ),
     "applied": MessageLookupByLibrary.simpleMessage("適用しました"),
     "applyNow": MessageLookupByLibrary.simpleMessage("今すぐ適用"),
     "arguments": MessageLookupByLibrary.simpleMessage("引数"),

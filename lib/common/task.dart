@@ -303,7 +303,6 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       ? Map<String, dynamic>.from(rawConfig['dns'] as Map)
       : <String, dynamic>{};
   final isEnableDns = rawDns['enable'] == true;
-  const systemDns = 'system://';
   if (!isEnableDns) {
     rawDns = mergeDnsOverride(
       rawDns,
@@ -311,12 +310,16 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
     );
   }
   rawDns = mergeDnsOverride(
-    rawDns,
+    withPrivateDns(rawDns),
     overrides.dns.overrideJson(
       overrides.dnsOverrideKeys,
       keepEmpty: data.keepEmptyDnsOverrides,
     ),
   );
+  rawDns = withNodeDns(rawDns);
+  if (appendSystemDns) {
+    rawDns = withSystemDns(rawDns);
+  }
   rawConfig['dns'] = rawDns;
   final ntpOverride = overrides.ntp.overrideJson(overrides.ntpOverrideKeys);
   if (ntpOverride.isNotEmpty) {
@@ -324,14 +327,6 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
         ? Map<String, dynamic>.from(rawConfig['ntp'] as Map)
         : <String, dynamic>{};
     rawConfig['ntp'] = {...rawNtp, ...ntpOverride};
-  }
-  if (appendSystemDns) {
-    final List<String> nameserver = List<String>.from(
-      rawConfig['dns']['nameserver'] ?? [],
-    );
-    if (!nameserver.contains(systemDns)) {
-      rawConfig['dns']['nameserver'] = [...nameserver, systemDns];
-    }
   }
   if (data.safeMode) {
     rawConfig['listeners'] = [];

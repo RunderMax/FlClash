@@ -500,6 +500,7 @@
   "dnsHijacking": "DNS 하이재킹",
   "coreStatus": "코어 상태",
   "appendSystemDns": "시스템 DNS 추가",
+  "appendSystemDnsDesc": "직접 연결 사이트에만 사용. 조회가 암호화 없이 통신사에 전달됩니다",
   "editRule": "규칙 편집",
   "extendMode": "확장 모드",
   "standardModeDesc": "표준 모드: 프로필 위에 규칙을 추가합니다",

@@ -3976,6 +3976,16 @@ class AppLocalizations {
     );
   }
 
+  /// `Direct sites only. Lookups reach your network provider unencrypted`
+  String get appendSystemDnsDesc {
+    return Intl.message(
+      'Direct sites only. Lookups reach your network provider unencrypted',
+      name: 'appendSystemDnsDesc',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Edit rule`
   String get editRule {
     return Intl.message('Edit rule', name: 'editRule', desc: '', args: []);
