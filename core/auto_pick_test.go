@@ -48,8 +48,8 @@ func members(list ...stubMember) []constant.Proxy {
 func pickWith(members []constant.Proxy, url, current string, downFor time.Duration, steady map[string]time.Duration, floor purityLevel) string {
 	health := map[string]memberHealth{}
 	for _, member := range members {
-		state := memberHealth{alive: member.AliveForTestUrl(url)}
-		state.slow = state.alive && member.LastDelayForTestUrl(url) >= slowDelay
+		state := memberHealth{alive: member.AliveForTestUrl(url), delay: member.LastDelayForTestUrl(url)}
+		state.slow = state.alive && state.delay >= slowDelay
 		if state.ok() {
 			state.okFor = steady[member.Name()]
 		} else if member.Name() == current {
@@ -123,7 +123,7 @@ func TestNextPickMovesOnlyToTheSameAddress(t *testing.T) {
 	}
 }
 
-func TestNextPickTakesTheStandInsInTheirOrder(t *testing.T) {
+func TestNextPickTakesTheQuickestStandIn(t *testing.T) {
 	test := useTestPurity(t)
 	for _, node := range []string{"main", "b1", "b2", "b3"} {
 		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
@@ -135,31 +135,40 @@ func TestNextPickTakesTheStandInsInTheirOrder(t *testing.T) {
 		stubMember{name: "b3", delay: 10},
 	)
 
+	if got := pickWith(group, "", "main", leaveDeadAfter, nil, purityGood); got != "b3" {
+		t.Errorf("picked %q, want the stand-in that answers soonest", got)
+	}
+	useRates(t, map[string]int64{"b2": 900 * 1000})
 	if got := pickWith(group, "", "main", leaveDeadAfter, nil, purityGood); got != "b2" {
-		t.Errorf("picked %q, want the first stand-in that is up, however slow", got)
+		t.Errorf("picked %q, want the one whose download is known over one only seen to answer", got)
+	}
+	useRates(t, map[string]int64{"b2": 900 * 1000, "b3": 2000 * 1000})
+	if got := pickWith(group, "", "main", leaveDeadAfter, nil, purityGood); got != "b3" {
+		t.Errorf("picked %q, want the faster download", got)
 	}
 }
 
-func TestNextPickReturnsToAnEarlierLineOnceItHasStayedUp(t *testing.T) {
+// useRates gives the nodes fresh readings in a book of their own.
+func useRates(t *testing.T, rates map[string]int64) {
+	t.Helper()
+	previous := speeds
+	speeds = &speedBook{rates: map[string]speedReading{}}
+	for node, rate := range rates {
+		speeds.record(node, rate)
+	}
+	t.Cleanup(func() { speeds = previous })
+}
+
+func TestNextPickNeverLeavesAWorkingLineForAnEarlierOne(t *testing.T) {
 	test := useTestPurity(t)
 	for _, node := range []string{"main", "b1", "b2"} {
 		test.know(node, "1.1.1.1", time.Minute, ipVerdict{Type: "residential"})
 	}
-	test.know("abroad", "9.9.9.9", time.Minute, ipVerdict{Type: "residential"})
-	group := members(stubMember{name: "abroad"}, stubMember{name: "main"}, stubMember{name: "b1"}, stubMember{name: "b2"})
-	long := returnAfter
+	group := members(stubMember{name: "main"}, stubMember{name: "b1"}, stubMember{name: "b2"})
+	long := map[string]time.Duration{"main": time.Hour, "b1": time.Hour}
 
-	if got := pickWith(group, "", "b2", 0, map[string]time.Duration{"main": long - time.Second, "b1": time.Minute}, purityGood); got != "b2" {
-		t.Errorf("picked %q, want no return to a line only just back", got)
-	}
-	if got := pickWith(group, "", "b2", 0, map[string]time.Duration{"main": time.Minute, "b1": long}, purityGood); got != "b1" {
-		t.Errorf("picked %q, want the earliest line that has stayed up", got)
-	}
-	if got := pickWith(group, "", "b2", 0, map[string]time.Duration{"abroad": long, "main": long, "b1": long}, purityGood); got != "main" {
-		t.Errorf("picked %q, want the main line, not one abroad", got)
-	}
-	if got := pickWith(group, "", "main", 0, map[string]time.Duration{"b1": long, "b2": long}, purityGood); got != "main" {
-		t.Errorf("picked %q, want the main line kept over the ones after it", got)
+	if got := pickWith(group, "", "b2", 0, long, purityGood); got != "b2" {
+		t.Errorf("picked %q, want the working line kept, not a return to the main one", got)
 	}
 }
 
@@ -342,9 +351,6 @@ func TestNextPickLeavesANodeRatedSlowAndPassesOverOthersSo(t *testing.T) {
 	}
 	if got := nextPick(group, "", "main", health, purityGood, rated("main", "b1")); got != "b2" {
 		t.Errorf("picked %q, want a stand-in rated slow passed over", got)
-	}
-	if got := nextPick(group, "", "b2", health, purityGood, rated("main")); got != "b1" {
-		t.Errorf("picked %q, want the return to go to the earliest line not rated slow", got)
 	}
 	if got := nextPick(group, "", "main", health, purityGood, rated("main", "b1", "b2")); got != "main" {
 		t.Errorf("picked %q, want the node kept when every other is as slow", got)
@@ -598,6 +604,9 @@ func newSteerHarness(t *testing.T, nodes ...string) *steerHarness {
 		h.alive[node], h.exits[node] = true, "1.1.1.1"
 	}
 	previousTest, previousCheck, previousExit, previousSpeeds := testMembers, memberCheck, lookupNodeExit, speeds
+	previousSpawn := spawn
+	spawn = func(func()) {}
+	t.Cleanup(func() { spawn = previousSpawn })
 	speeds = &speedBook{rates: map[string]speedReading{}}
 	testMembers = func([]constant.Proxy, string) {}
 	memberCheck = func(member constant.Proxy, _ string) (bool, uint16) {
@@ -725,7 +734,23 @@ func TestSteerClosesWhatIsOpenOnAFailingNodeAndOnThatLineOnly(t *testing.T) {
 	}
 }
 
-func TestSteerLeavesOpenWhatRunsOnANodeItOnlyReturnsFrom(t *testing.T) {
+// settle makes every member steady, any lead long held, and the last move old.
+func (h *steerHarness) settle() {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	long := time.Now().Add(-time.Hour)
+	for key := range h.s.up {
+		h.s.up[key] = long
+	}
+	for key := range h.s.ahead {
+		h.s.ahead[key] = long
+	}
+	for key := range h.s.moved {
+		h.s.moved[key] = long
+	}
+}
+
+func TestSteerStaysOnAWorkingStandInWhenTheMainLineComesBack(t *testing.T) {
 	h := newSteerHarness(t, "main", "b1")
 	h.knowAll(t, "residential", "main", "b1")
 	h.steer()
@@ -735,23 +760,84 @@ func TestSteerLeavesOpenWhatRunsOnANodeItOnlyReturnsFrom(t *testing.T) {
 	if got := h.line.Now(); got != "b1" {
 		t.Fatalf("line on %q, want the stand-in", got)
 	}
-	onStandIn := track(t, nil, "b1", lineOf(slothPickGroup), slothPickGroup)
 
 	h.alive["main"] = true
+	h.steer()
+	h.settle()
+	h.steer()
+
+	if got := h.line.Now(); got != "b1" {
+		t.Errorf("line on %q, want no return to a main line that is no faster", got)
+	}
+}
+
+func TestSteerMovesToAFasterLineWithoutCuttingWhatIsOpen(t *testing.T) {
+	h := newSteerHarness(t, "main", "b1")
+	h.knowAll(t, "residential", "main", "b1")
+	h.steer()
+	h.settle()
+	speeds.record("main", 1000*1000)
+	speeds.record("b1", 3000*1000)
+	open := track(t, nil, "main", lineOf(slothPickGroup), slothPickGroup)
+
+	h.steer()
+	if got := h.line.Now(); got != "main" {
+		t.Fatalf("line on %q at the first sight of a faster one", got)
+	}
+	h.settle()
+	h.steer()
+
+	if got := h.line.Now(); got != "b1" {
+		t.Fatalf("line on %q, want the faster one once its lead held", got)
+	}
+	if open.closed {
+		t.Error("a connection on a working line was cut by the move to a faster one")
+	}
+
+	h.exits["main"] = "1.1.1.1"
+	speeds.record("main", 9000*1000)
+	speeds.record("b1", 3000*1000)
+	h.steer()
 	h.s.mu.Lock()
-	h.s.tested = map[string]time.Time{}
+	for key := range h.s.ahead {
+		h.s.ahead[key] = time.Now().Add(-time.Hour)
+	}
 	h.s.mu.Unlock()
-	h.s.steer()
-	h.s.mu.Lock()
-	h.s.up[slothPickGroup+"\x00main"] = time.Now().Add(-returnAfter)
-	h.s.tested = map[string]time.Time{}
-	h.s.mu.Unlock()
-	h.s.steer()
+	h.steer()
+	if got := h.line.Now(); got != "b1" {
+		t.Errorf("line on %q, want no second move within half an hour", got)
+	}
+}
+
+func TestSteerNeverMovesForSpeedToAnotherAddress(t *testing.T) {
+	h := newSteerHarness(t, "main", "b1")
+	h.knowAll(t, "residential", "main", "b1")
+	h.steer()
+	h.settle()
+	speeds.record("main", 1000*1000)
+	speeds.record("b1", 3000*1000)
+	h.steer()
+	h.settle()
+	h.exits["b1"] = "9.9.9.9"
+
+	h.steer()
 
 	if got := h.line.Now(); got != "main" {
-		t.Fatalf("line on %q, want the return to the main line", got)
+		t.Errorf("line on %q, want no move to a node now seen on another address", got)
 	}
-	if onStandIn.closed {
-		t.Error("a connection on a working stand-in was cut by the return")
+	h.test.settle(t)
+}
+
+func TestAskingForARatingKeepsWhenTheLastOneWasTaken(t *testing.T) {
+	useSlowRates(t)
+	useRates(t, map[string]int64{"slow": 1000})
+	taken := speeds.rates["slow"].at
+
+	if !speeds.due("slow", 0, time.Now().Add(time.Hour)) {
+		t.Fatal("a slow node was not due")
+	}
+
+	if reading, _ := speeds.reading("slow"); !reading.at.Equal(taken) {
+		t.Error("asking again made an old reading look fresh")
 	}
 }

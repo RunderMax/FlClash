@@ -468,7 +468,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Переключать автоматически",
     ),
     "autoSwitchDesc": MessageLookupByLibrary.simpleMessage(
-      "Основная линия; при сбое или затяжной медленности — резерв, затем возврат",
+      "Начинает с основной линии; при сбое или медленности — самая быстрая с тем же выходным IP",
     ),
     "autoUpdate": MessageLookupByLibrary.simpleMessage("Автообновление"),
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(

@@ -1176,7 +1176,7 @@
   "pureAllowNormalDesc": "机房线路也能上网，有风险和还没查清的照样断",
   "appPickNodes": "这个软件的节点",
   "autoSwitch": "自动切换",
-  "autoSwitchDesc": "平时用主线路，断了或一直很慢就换备用，恢复后切回",
+  "autoSwitchDesc": "从主线路开始，断了或太慢就换到同出口 IP 里最快的",
   "pickRoleMain": "主线路",
   "pickRoleBackup": "备用 {index}",
   "appRoutePicksDesc": "选几个节点，在卡片上点一下就能换",
