@@ -92,9 +92,7 @@ func armGuard(cfg *config.Config) {
 	}
 }
 
-// Global mode dials without meeting a rule, so under the guard the tunnel runs
-// Rule mode over one guarded rule to GLOBAL. The REJECT behind it takes the
-// UDP a node cannot carry, which mihomo would otherwise send out direct.
+// The REJECT takes UDP a node cannot carry, which mihomo would send out direct.
 func globalRules() []constant.Rule {
 	return guardedRules([]constant.Rule{common.NewMatch("GLOBAL"), common.NewMatch("REJECT")})
 }
@@ -113,8 +111,6 @@ func routeTunnel(cfg *config.Config) {
 	tunnel.SetMode(cfg.General.Mode)
 }
 
-// The core takes its rules and mode from the config, so it is handed the
-// stand-ins for the length of the apply and no dial meets Global unguarded.
 func applyRouted(cfg *config.Config, apply func(*config.Config)) {
 	if !guardsGlobal(cfg.General.Mode) {
 		apply(cfg)
