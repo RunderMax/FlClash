@@ -8,7 +8,7 @@ const pickHistoryFile = 'sloth-history.jsonl';
 
 /// The Core tests the picks this often, and only on a free network, so a
 /// record costs next to no battery or data.
-const pickHistoryInterval = Duration(hours: 3);
+const pickHistoryInterval = Duration(minutes: 15);
 
 enum PickStability { stable, fair, unstable, unknown }
 

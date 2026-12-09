@@ -31,8 +31,28 @@ void main() {
     expect(request['name'], slothPicksGroup);
     expect(request['type'], 'select');
     expect(request['proxies'], ['b', 'a']);
-    expect(request['record'], 180);
+    expect(request['record'], 15);
   });
+
+  test(
+    'asks for a record of the apps\' own picks with no other picks',
+    () async {
+      const routes = {'com.muse': 'node'};
+
+      final on = await _configOf(
+        const PatchClashConfig(slothAppRoutes: routes),
+      );
+      final off = await _configOf(
+        const PatchClashConfig(slothAppRoutes: routes, slothPickRecord: false),
+      );
+
+      expect((on[slothAppRoutesKey] as YamlMap)['record'], 15);
+      expect(
+        (off[slothAppRoutesKey] as YamlMap).containsKey('record'),
+        isFalse,
+      );
+    },
+  );
 
   test('records nothing once the record is switched off', () async {
     final config = await _configOf(
