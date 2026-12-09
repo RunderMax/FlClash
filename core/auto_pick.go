@@ -55,6 +55,7 @@ const (
 	moveEvery     = 30 * time.Minute
 	fasterRateBy  = 200 * 1000
 	fasterDelayBy = 150
+	spareRateBy   = 50 * 1000
 	freshRate     = 15 * time.Minute
 
 	backupRateEvery = 2 * time.Hour
@@ -418,24 +419,48 @@ func nextPicks(members []constant.Proxy, url, current string, health map[string]
 	level := purity.levelOf(current)
 	clean := level == purityUnknown || passes(level, floor)
 	own := health[current]
-	failing = !clean || slowRated(current) ||
-		(!own.alive && own.badFor >= leaveDeadAfter) || own.badFor >= leaveSlowAfter
+	dead := !own.alive && own.badFor >= leaveDeadAfter
+	broken := !clean || dead || own.badFor >= leaveSlowAfter
+	failing = broken || slowRated(current)
 	// Sites see the address, so no move ever changes it.
 	exit := purity.exitOf(current)
 	if exit == "" || !failing {
 		return nil, failing
 	}
+	var spare []string
 	for i, member := range members {
 		name := member.Name()
-		if i == at || !health[name].ok() || slowRated(name) || !passes(purity.levelOf(name), floor) {
+		state := health[name]
+		if i == at || !state.alive || !passes(purity.levelOf(name), floor) || purity.exitOf(name) != exit {
 			continue
 		}
-		if purity.exitOf(name) == exit {
+		switch {
+		case state.ok() && !slowRated(name):
 			picks = append(picks, name)
+		case broken && (state.ok() || dead || !clean), !broken && farFaster(name, current):
+			spare = append(spare, name)
 		}
 	}
-	slices.SortStableFunc(picks, func(a, b string) int { return fasterFirst(a, b, health) })
+	// With none up to the mark, a line that works at all beats one that does not.
+	if len(picks) == 0 {
+		picks = spare
+	}
+	slices.SortStableFunc(picks, func(a, b string) int {
+		if okA, okB := health[a].ok(), health[b].ok(); okA != okB {
+			if okA {
+				return -1
+			}
+			return 1
+		}
+		return fasterFirst(a, b, health)
+	})
 	return picks, failing
+}
+
+func farFaster(node, current string) bool {
+	own, okOwn := speeds.reading(current)
+	other, okOther := speeds.reading(node)
+	return okOwn && okOther && other.rate >= own.rate*2 && other.rate-own.rate >= spareRateBy
 }
 
 // A rated node goes ahead of an unrated one, which goes by its delay.
