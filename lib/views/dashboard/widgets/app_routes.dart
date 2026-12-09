@@ -1243,34 +1243,20 @@ class _TargetsPageState extends ConsumerState<_TargetsPage> {
     );
   }
 
-  Future<void> _selectPick(String node, int index) async {
+  /// A tap is the user's own choice of line, so the automatic one lets go.
+  Future<void> _selectPick(String node) async {
     final packageName = widget.packageName;
-    final config = ref.read(patchClashConfigProvider);
-    if (config.slothAppAuto.contains(packageName)) {
-      final picks = config.slothAppPicks[packageName] ?? const <String>[];
-      final place = await showInSheet<int>(
-        context,
-        builder: (_) =>
-            PickRoleSheet(name: node, count: picks.length, current: index),
-      );
-      if (place != null) {
-        _update(
-          (state) => state.withAppPicks(
-            packageName,
-            placedAt(state.slothAppPicks[packageName] ?? const [], node, place),
-          ),
-        );
-      }
-      return;
-    }
-    unawaited(
+    final group = appPicksGroupOf(packageName);
+    if (ref.read(patchClashConfigProvider).slothAppAuto.contains(packageName)) {
       ref
-          .read(proxiesActionProvider.notifier)
-          .changeProxy(
-            groupName: appPicksGroupOf(packageName),
-            proxyName: node,
-          ),
-    );
+          .read(profilesActionProvider.notifier)
+          .updateCurrentSelectedMap(group, node);
+      _update((state) => state.withAppAuto(packageName, false));
+      await ref.read(setupActionProvider.notifier).applyProfile(silence: true);
+    }
+    await ref
+        .read(proxiesActionProvider.notifier)
+        .changeProxy(groupName: group, proxyName: node);
   }
 
   List<Widget> _switches({

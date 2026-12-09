@@ -175,6 +175,21 @@ class ProxiesAction extends _$ProxiesAction {
     _scheduleDelayFlush();
   }
 
+  /// Taking the entry group off the picks by hand ends the automatic choice,
+  /// so its switch says who chose the line.
+  void _releaseAutoPick(String groupName, String proxyName) {
+    final leaves = leavesAutoPick(
+      ref.read(patchClashConfigProvider),
+      ref.read(groupsProvider),
+      groupName,
+      proxyName,
+    );
+    if (!leaves) return;
+    ref
+        .read(patchClashConfigProvider.notifier)
+        .update((state) => state.copyWith(slothPickAuto: false));
+  }
+
   Future<void> changeProxy({
     required String groupName,
     required String proxyName,
@@ -204,6 +219,7 @@ class ProxiesAction extends _$ProxiesAction {
       );
       return;
     }
+    _releaseAutoPick(groupName, proxyName);
     if (!result.changed) {
       return;
     }

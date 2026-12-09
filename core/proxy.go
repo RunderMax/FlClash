@@ -94,15 +94,16 @@ func handleGetProxies() ProxiesData {
 		return p.Type(), true
 	})
 
+	entry := matchTarget()
 	views := make(map[string]any, len(proxies))
 	for name, proxy := range proxies {
-		views[name] = proxyView(proxy)
+		views[name] = proxyView(proxy, name == entry)
 	}
 	return ProxiesData{All: names, Proxies: views}
 }
 
 // Proxy.MarshalJSON encodes each node twice, with history the host never reads.
-func proxyView(proxy constant.Proxy) any {
+func proxyView(proxy constant.Proxy, entry bool) any {
 	node := nodeView{
 		Name:         proxy.Name(),
 		Type:         proxy.Type().String(),
@@ -111,7 +112,7 @@ func proxyView(proxy constant.Proxy) any {
 	if !isProxyGroupType(proxy.Type()) {
 		return node
 	}
-	view, err := groupView(proxy)
+	view, err := groupView(proxy, entry)
 	if err != nil {
 		log.Warnln("[APP] encode group %s: %v", node.Name, err)
 		return node
@@ -120,17 +121,36 @@ func proxyView(proxy constant.Proxy) any {
 }
 
 // No group encodes its own name, so it is appended rather than re-encoded.
-func groupView(proxy constant.Proxy) (json.RawMessage, error) {
+// The host cannot see this for itself: the rules stay in the Core.
+func matchTarget() string {
+	if currentConfig == nil {
+		return ""
+	}
+	rules := currentConfig.Rules
+	for i := len(rules) - 1; i >= 0; i-- {
+		if rules[i].RuleType() == constant.MATCH {
+			return rules[i].Adapter()
+		}
+	}
+	return ""
+}
+
+func groupView(proxy constant.Proxy, entry bool) (json.RawMessage, error) {
 	data, err := proxy.Adapter().MarshalJSON()
 	if err != nil {
 		return nil, err
 	}
-	if isBuiltInGlobal(proxy) {
+	if global := isBuiltInGlobal(proxy); global || entry {
 		view := map[string]any{}
 		if err := json.Unmarshal(data, &view); err != nil {
 			return nil, err
 		}
-		view["hidden"] = true
+		if global {
+			view["hidden"] = true
+		}
+		if entry {
+			view["entry"] = true
+		}
 		if data, err = json.Marshal(view); err != nil {
 			return nil, err
 		}
