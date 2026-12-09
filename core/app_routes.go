@@ -81,7 +81,6 @@ func applyRoutes(root *yaml.Node, folders appFolders) {
 	if routes == nil || routes.Kind != yaml.MappingNode {
 		return
 	}
-	// Apps' own picks are recorded even with no picks for the rest.
 	var record int
 	if node := resolveAlias(mappingValue(request, "record")); node != nil && node.Decode(&record) == nil &&
 		record > 0 && recordedPicksGroup == "" {

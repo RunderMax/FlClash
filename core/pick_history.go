@@ -126,8 +126,7 @@ func (r *pickRecorder) tick(name string, now time.Time) {
 	}
 }
 
-// recordedNodes are the nodes behind [name] and behind every app's own picks,
-// each once; an automatic group holds them in its line, not in itself.
+// An automatic group holds its nodes in its line, not in itself.
 func recordedNodes(proxies map[string]constant.Proxy, name string) []constant.Proxy {
 	groups := []string{name}
 	for group := range proxies {
