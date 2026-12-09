@@ -67,8 +67,9 @@ type speedBook struct {
 }
 
 type speedReading struct {
-	rate int64
-	at   time.Time
+	rate  int64
+	at    time.Time
+	asked time.Time
 }
 
 var speeds = &speedBook{rates: map[string]speedReading{}}
@@ -79,11 +80,16 @@ func (b *speedBook) record(node string, rate int64) {
 	b.rates[node] = speedReading{rate: rate, at: time.Now()}
 }
 
-// A reading stands until the node is rated again, not until it grows old.
-func (b *speedBook) slow(node string) bool {
+func (b *speedBook) reading(node string) (speedReading, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	reading, ok := b.rates[node]
+	return reading, ok
+}
+
+// A reading stands until the node is rated again, not until it grows old.
+func (b *speedBook) slow(node string) bool {
+	reading, ok := b.reading(node)
 	return ok && reading.rate < slowRateOf(node)
 }
 
@@ -91,10 +97,10 @@ func (b *speedBook) due(node string, keep time.Duration, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	reading, ok := b.rates[node]
-	if !ok || reading.rate >= slowRateOf(node) || now.Sub(reading.at) < keep {
+	if !ok || reading.rate >= slowRateOf(node) || now.Sub(reading.at) < keep || now.Sub(reading.asked) < keep {
 		return false
 	}
-	reading.at = now
+	reading.asked = now
 	b.rates[node] = reading
 	return true
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -33,6 +34,8 @@ func lineOf(group string) string {
 
 var steerEvery = time.Minute
 
+var spawn = func(work func()) { go work() }
+
 const steerTestTimeout = 5 * time.Second
 
 // One failed check is often the network, not the node.
@@ -44,22 +47,37 @@ const (
 	leaveSlowAfter = 3 * time.Minute
 )
 
-// Each return cuts what is open, so a line only just back is not trusted yet.
 const returnAfter = 10 * time.Minute
 
+// How often a working line may be left for a faster one, and how far ahead
+// that one must be: also 1.5 times the rate, or 60% of the delay.
+const (
+	moveEvery     = 30 * time.Minute
+	fasterRateBy  = 200 * 1000
+	fasterDelayBy = 150
+	freshRate     = 15 * time.Minute
+
+	backupRateEvery = 2 * time.Hour
+	backupRateRetry = 10 * time.Minute
+)
+
 type steerer struct {
-	mu      sync.Mutex
-	groups  []string
-	pinned  map[string]string
-	applied map[string]bool
-	bad     map[string]time.Time
-	up      map[string]time.Time
-	tested  map[string]time.Time
-	rated   map[string]ratedNode
-	lead    map[string]string
-	gen     uint64
-	started bool
-	poke    chan struct{}
+	mu       sync.Mutex
+	groups   []string
+	pinned   map[string]string
+	applied  map[string]bool
+	bad      map[string]time.Time
+	up       map[string]time.Time
+	tested   map[string]time.Time
+	rated    map[string]ratedNode
+	ahead    map[string]time.Time
+	moved    map[string]time.Time
+	asked    map[string]time.Time
+	backupAt time.Time
+	lead     map[string]string
+	gen      uint64
+	started  bool
+	poke     chan struct{}
 }
 
 var steering = &steerer{poke: make(chan struct{}, 1)}
@@ -102,6 +120,7 @@ func (s *steerer) reset(proxies map[string]constant.Proxy) {
 	if s.bad == nil {
 		s.bad, s.up, s.tested = map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
 		s.rated = map[string]ratedNode{}
+		s.ahead, s.moved, s.asked = map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
 	}
 	s.gen++
 	start := len(names) > 0 && !s.started
@@ -199,12 +218,28 @@ func (s *steerer) steer() {
 		health := s.healthLocked(name, members, url, now)
 		allSlow := everySlow(members, pinned)
 		rate := s.rateDueLocked(name, pinned, now, allSlow)
+		picks, failing := nextPicks(members, url, pinned, health, pickFloor(name), speeds.slow)
+		var confirm []string
+		backup := ""
+		if !failing && applied {
+			var faster string
+			faster, confirm = s.fasterLocked(name, members, pinned, health, pickFloor(name), now)
+			if faster != "" {
+				picks = []string{faster}
+			}
+			backup = s.backupDueLocked(members, pinned, health, now)
+		}
 		s.mu.Unlock()
 		if rate {
-			go s.rateNode(pinned, url)
+			spawn(func() { s.rateNode(pinned, url) })
+		}
+		for _, node := range confirm {
+			spawn(func() { s.rateNode(node, url) })
+		}
+		if backup != "" {
+			spawn(func() { s.rateBackup(backup, url) })
 		}
 		s.rerateSlow(members, pinned, url, allSlow, now)
-		picks, failing := nextPicks(members, url, pinned, health, pickFloor(name), speeds.slow)
 		target := pinned
 		for _, pick := range picks {
 			if sameExitNow(pinned, pick) {
@@ -226,8 +261,12 @@ func (s *steerer) steer() {
 		selectMu.Unlock()
 		s.pinned[name] = target
 		s.applied[name] = true
+		if pinned != "" && target != pinned {
+			s.moved[name] = now
+			s.forgetAheadLocked(name)
+		}
 		s.mu.Unlock()
-		// One left only to return to an earlier node may finish where it is.
+		// One left only for a faster node may finish where it is.
 		if failing && pinned != "" && target != pinned {
 			closeLineConnections(lineOf(name), pinned)
 		}
@@ -299,7 +338,7 @@ func (s *steerer) rerateSlow(members []constant.Proxy, current, url string, allS
 	}
 	for _, member := range members {
 		if name := member.Name(); name != current && speeds.due(name, keep, now) {
-			go s.rateNode(name, url)
+			spawn(func() { s.rateNode(name, url) })
 		}
 	}
 }
@@ -329,6 +368,7 @@ var memberCheck = func(member constant.Proxy, url string) (alive bool, delay uin
 type memberHealth struct {
 	alive  bool
 	slow   bool
+	delay  uint16
 	badFor time.Duration
 	okFor  time.Duration
 }
@@ -340,7 +380,7 @@ func (s *steerer) healthLocked(group string, members []constant.Proxy, url strin
 	for _, member := range members {
 		key := group + "\x00" + member.Name()
 		alive, delay := memberCheck(member, url)
-		state := memberHealth{alive: alive, slow: alive && delay >= slowDelay}
+		state := memberHealth{alive: alive, slow: alive && delay >= slowDelay, delay: delay}
 		since, lapsed := s.up, s.bad
 		if !state.ok() {
 			since, lapsed = s.bad, s.up
@@ -359,7 +399,6 @@ func (s *steerer) healthLocked(group string, members []constant.Proxy, url strin
 	return health
 }
 
-// The user's order ranks the members, the main line first.
 func nextPick(members []constant.Proxy, url, current string, health map[string]memberHealth, floor purityLevel, slowRated func(string) bool) string {
 	if picks, _ := nextPicks(members, url, current, health, floor, slowRated); len(picks) > 0 {
 		return picks[0]
@@ -383,23 +422,148 @@ func nextPicks(members []constant.Proxy, url, current string, health map[string]
 		(!own.alive && own.badFor >= leaveDeadAfter) || own.badFor >= leaveSlowAfter
 	// Sites see the address, so no move ever changes it.
 	exit := purity.exitOf(current)
-	if exit == "" {
+	if exit == "" || !failing {
 		return nil, failing
 	}
 	for i, member := range members {
 		name := member.Name()
-		if !failing && i >= at {
-			break
-		}
 		if i == at || !health[name].ok() || slowRated(name) || !passes(purity.levelOf(name), floor) {
 			continue
 		}
-		if purity.exitOf(name) != exit || (!failing && health[name].okFor < returnAfter) {
+		if purity.exitOf(name) == exit {
+			picks = append(picks, name)
+		}
+	}
+	slices.SortStableFunc(picks, func(a, b string) int { return fasterFirst(a, b, health) })
+	return picks, failing
+}
+
+// A rated node goes ahead of an unrated one, which goes by its delay.
+func fasterFirst(a, b string, health map[string]memberHealth) int {
+	ra, okA := speeds.reading(a)
+	rb, okB := speeds.reading(b)
+	switch {
+	case okA && okB:
+		return cmp.Compare(rb.rate, ra.rate)
+	case okA != okB:
+		if okA {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Compare(health[a].delay, health[b].delay)
+}
+
+func clearlyFaster(node, current string, health map[string]memberHealth) (faster, byRate bool) {
+	own, okOwn := speeds.reading(current)
+	other, okOther := speeds.reading(node)
+	if okOwn && okOther {
+		return other.rate*2 >= own.rate*3 && other.rate-own.rate >= fasterRateBy, true
+	}
+	mine, theirs := int(health[current].delay), int(health[node].delay)
+	return health[current].alive && theirs > 0 && theirs*100 < mine*60 && mine-theirs >= fasterDelayBy, false
+}
+
+func (s *steerer) forgetAheadLocked(group string) {
+	for key := range s.ahead {
+		if strings.HasPrefix(key, group+"\x00") {
+			delete(s.ahead, key)
+		}
+	}
+}
+
+// [confirm] names the nodes whose rates are too old to move on.
+func (s *steerer) fasterLocked(group string, members []constant.Proxy, current string, health map[string]memberHealth, floor purityLevel, now time.Time) (pick string, confirm []string) {
+	exit := purity.exitOf(current)
+	if current == "" || exit == "" {
+		return "", nil
+	}
+	var held []string
+	rated := map[string]bool{}
+	for _, member := range members {
+		name := member.Name()
+		key := group + "\x00" + name
+		state := health[name]
+		// Asking the level is what looks a node's address up; exitOf only reads it.
+		fit := name != current && state.ok() && passes(purity.levelOf(name), floor) &&
+			purity.exitOf(name) == exit && state.okFor >= returnAfter && !speeds.slow(name)
+		faster, byRate := false, false
+		if fit {
+			faster, byRate = clearlyFaster(name, current, health)
+		}
+		if !faster {
+			delete(s.ahead, key)
 			continue
 		}
-		picks = append(picks, name)
+		if _, ok := s.ahead[key]; !ok {
+			s.ahead[key] = now
+		}
+		if now.Sub(s.ahead[key]) >= returnAfter {
+			held, rated[name] = append(held, name), byRate
+		}
 	}
-	return picks, failing
+	if len(held) == 0 || now.Sub(s.moved[group]) < moveEvery {
+		return "", nil
+	}
+	slices.SortStableFunc(held, func(a, b string) int { return fasterFirst(a, b, health) })
+	pick = held[0]
+	if !rated[pick] {
+		return pick, nil
+	}
+	for _, node := range []string{current, pick} {
+		if reading, _ := speeds.reading(node); now.Sub(reading.at) >= freshRate && now.Sub(s.asked[node]) >= backupRateRetry {
+			s.asked[node] = now
+			confirm = append(confirm, node)
+		}
+	}
+	if len(confirm) > 0 || !s.freshLocked(now, current, pick) {
+		return "", confirm
+	}
+	return pick, nil
+}
+
+func (s *steerer) freshLocked(now time.Time, nodes ...string) bool {
+	for _, node := range nodes {
+		if reading, _ := speeds.reading(node); now.Sub(reading.at) >= freshRate {
+			return false
+		}
+	}
+	return true
+}
+
+// One a round keeps the stand-ins from sharing the line while rated.
+func (s *steerer) backupDueLocked(members []constant.Proxy, current string, health map[string]memberHealth, now time.Time) string {
+	exit := purity.exitOf(current)
+	if current == "" || exit == "" || now.Sub(s.backupAt) < steerEvery {
+		return ""
+	}
+	due := ""
+	for _, member := range members {
+		name := member.Name()
+		if name == current || !health[name].alive {
+			continue
+		}
+		if purity.levelOf(name); speeds.slow(name) || purity.exitOf(name) != exit {
+			continue
+		}
+		if now.Sub(s.asked[name]) >= backupRateEvery && (due == "" || s.asked[name].Before(s.asked[due])) {
+			due = name
+		}
+	}
+	if due != "" {
+		s.asked[due], s.backupAt = now, now
+	}
+	return due
+}
+
+func (s *steerer) rateBackup(node, url string) {
+	if rateForChoice(node, url) {
+		s.nudge()
+		return
+	}
+	s.mu.Lock()
+	s.asked[node] = time.Now().Add(backupRateRetry - backupRateEvery)
+	s.mu.Unlock()
 }
 
 // A group takes what its app's guard lets through, a good node ahead of the rest.

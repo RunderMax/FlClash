@@ -9945,10 +9945,10 @@ class AppLocalizations {
     );
   }
 
-  /// `Use the main line; when it fails or stays slow take a backup, then return`
+  /// `Starts on the main line; a failed or slow one is left for the fastest on the same exit IP`
   String get autoSwitchDesc {
     return Intl.message(
-      'Use the main line; when it fails or stays slow take a backup, then return',
+      'Starts on the main line; a failed or slow one is left for the fastest on the same exit IP',
       name: 'autoSwitchDesc',
       desc: '',
       args: [],

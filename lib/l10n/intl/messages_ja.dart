@@ -388,7 +388,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoSetSystemDns": MessageLookupByLibrary.simpleMessage("システムDNSを自動設定"),
     "autoSwitch": MessageLookupByLibrary.simpleMessage("自動で切り替え"),
     "autoSwitchDesc": MessageLookupByLibrary.simpleMessage(
-      "通常はメイン回線。切断や低速が続くと予備に切り替え、復旧後に戻ります",
+      "メイン回線から開始。切断や低速時は同じ出口 IP で最速の回線に切り替えます",
     ),
     "autoUpdate": MessageLookupByLibrary.simpleMessage("自動更新"),
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage("自動更新間隔"),

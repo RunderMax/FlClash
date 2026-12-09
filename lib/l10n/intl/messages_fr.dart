@@ -477,7 +477,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Changer automatiquement",
     ),
     "autoSwitchDesc": MessageLookupByLibrary.simpleMessage(
-      "Ligne principale ; en cas de panne ou de lenteur durable, un secours, puis retour",
+      "Démarre sur la ligne principale ; en cas de panne ou de lenteur, la plus rapide sur la même IP de sortie",
     ),
     "autoUpdate": MessageLookupByLibrary.simpleMessage(
       "Mise à jour automatique",

@@ -372,7 +372,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoSetSystemDns": MessageLookupByLibrary.simpleMessage("自动设置系统DNS"),
     "autoSwitch": MessageLookupByLibrary.simpleMessage("自动切换"),
     "autoSwitchDesc": MessageLookupByLibrary.simpleMessage(
-      "平时用主线路，断了或一直很慢就换备用，恢复后切回",
+      "从主线路开始，断了或太慢就换到同出口 IP 里最快的",
     ),
     "autoUpdate": MessageLookupByLibrary.simpleMessage("自动更新"),
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage("自动更新间隔"),
