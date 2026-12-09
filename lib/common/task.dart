@@ -395,6 +395,8 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       'routes': realPatchConfig.slothAppRoutes,
       'picks': realPatchConfig.appPicksRequest,
       'sites': realPatchConfig.siteRequest,
+      if (realPatchConfig.slothPickRecord)
+        'record': pickHistoryInterval.inMinutes,
     };
   }
   final appFolders = realPatchConfig.appFolderRequest;

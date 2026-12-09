@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/constant"
@@ -79,6 +80,11 @@ func applyRoutes(root *yaml.Node, folders appFolders) {
 	routes := resolveAlias(mappingValue(request, "routes"))
 	if routes == nil || routes.Kind != yaml.MappingNode {
 		return
+	}
+	var record int
+	if node := resolveAlias(mappingValue(request, "record")); node != nil && node.Decode(&record) == nil &&
+		record > 0 && recordedPicksGroup == "" {
+		recordedPicksGroup, recordedPicksEvery = slothPickGroup, time.Duration(record)*time.Minute
 	}
 	nodes := namesOf(resolveAlias(mappingValue(root, "proxies")))
 	known := namesOf(resolveAlias(mappingValue(root, "proxy-groups")))

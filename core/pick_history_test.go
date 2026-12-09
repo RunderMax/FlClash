@@ -3,9 +3,13 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/metacubex/mihomo/constant"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestPickHistoryAppendsAndPrunesOldSamples(t *testing.T) {
@@ -94,5 +98,81 @@ func TestTheLastSampleIsReadBackFromTheHistory(t *testing.T) {
 	}
 	if got := lastPickSample(filepath.Join(t.TempDir(), "none")); !got.IsZero() {
 		t.Errorf("last of nothing = %v, want zero", got)
+	}
+}
+
+func recordedNames(nodes []constant.Proxy) []string {
+	names := make([]string, len(nodes))
+	for i, node := range nodes {
+		names[i] = node.Name()
+	}
+	return names
+}
+
+func TestAnAutomaticGroupIsRecordedByTheNodesInItsLine(t *testing.T) {
+	a, b := namedProxy("a"), namedProxy("b")
+	line := selectorOver(t, lineOf(slothPickGroup), a, b)
+	proxies := map[string]constant.Proxy{
+		"a": a, "b": b,
+		lineOf(slothPickGroup): line,
+		slothPickGroup:         selectorOver(t, slothPickGroup, line),
+	}
+
+	if got := recordedNames(recordedNodes(proxies, slothPickGroup)); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("recorded %v, want the nodes themselves, not the line that holds them", got)
+	}
+}
+
+func TestAHandPickedGroupIsRecordedByItsOwnNodes(t *testing.T) {
+	a, b := namedProxy("a"), namedProxy("b")
+	proxies := map[string]constant.Proxy{"a": a, "b": b, slothPickGroup: selectorOver(t, slothPickGroup, a, b)}
+
+	if got := recordedNames(recordedNodes(proxies, slothPickGroup)); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("recorded %v, want both nodes", got)
+	}
+}
+
+func TestEachAppsOwnPicksAreRecordedOnceEach(t *testing.T) {
+	a, b, c := namedProxy("a"), namedProxy("b"), namedProxy("c")
+	muse, chat := appPickGroupPrefix+"Muse", appPickGroupPrefix+"Chat"
+	museLine := selectorOver(t, lineOf(muse), b, c)
+	proxies := map[string]constant.Proxy{
+		"a": a, "b": b, "c": c,
+		slothPickGroup: selectorOver(t, slothPickGroup, a, b),
+		lineOf(muse):   museLine,
+		muse:           selectorOver(t, muse, museLine),
+		chat:           selectorOver(t, chat, a),
+		"Other":        selectorOver(t, "Other", namedProxy("d")),
+	}
+
+	if got := recordedNames(recordedNodes(proxies, slothPickGroup)); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("recorded %v, want every picked node once and no other group's", got)
+	}
+}
+
+func TestAppsOwnPicksAreRecordedWithNoPicksForTheRest(t *testing.T) {
+	a := namedProxy("a")
+	muse := appPickGroupPrefix + "Muse"
+	proxies := map[string]constant.Proxy{"a": a, muse: selectorOver(t, muse, a)}
+
+	if got := recordedNames(recordedNodes(proxies, slothPickGroup)); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("recorded %v, want the app's node", got)
+	}
+}
+
+func TestAppRoutesAskForARecordWhenThePicksDoNot(t *testing.T) {
+	recordedPicksGroup, recordedPicksEvery = "", 0
+	t.Cleanup(func() { recordedPicksGroup, recordedPicksEvery = "", 0 })
+	var root yaml.Node
+	profile := "proxies: [{name: a, type: direct}]\nproxy-groups: []\n" +
+		appRoutesKey + ": {routes: {com.muse: a}, record: 15}\n"
+	if err := yaml.Unmarshal([]byte(profile), &root); err != nil {
+		t.Fatal(err)
+	}
+
+	applyRoutes(root.Content[0], nil)
+
+	if recordedPicksGroup != slothPickGroup || recordedPicksEvery != 15*time.Minute {
+		t.Errorf("recorded = %q every %v, want the picks every 15m", recordedPicksGroup, recordedPicksEvery)
 	}
 }

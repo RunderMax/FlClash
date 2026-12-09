@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,7 +99,7 @@ var onFreeNetwork = func() bool {
 }
 
 func (r *pickRecorder) tick(name string, now time.Time) {
-	members := groupProxies(tunnel.Proxies()[name])
+	members := recordedNodes(tunnel.Proxies(), name)
 	if len(members) == 0 {
 		return
 	}
@@ -122,6 +124,33 @@ func (r *pickRecorder) tick(name string, now time.Time) {
 			logError("pick history prune failed: %v", err)
 		}
 	}
+}
+
+// An automatic group holds its nodes in its line, not in itself.
+func recordedNodes(proxies map[string]constant.Proxy, name string) []constant.Proxy {
+	groups := []string{name}
+	for group := range proxies {
+		if strings.HasPrefix(group, appPickGroupPrefix) {
+			groups = append(groups, group)
+		}
+	}
+	slices.Sort(groups[1:])
+	seen := map[string]bool{}
+	var nodes []constant.Proxy
+	for _, group := range groups {
+		members := groupProxies(proxies[lineOf(group)])
+		if len(members) == 0 {
+			members = groupProxies(proxies[group])
+		}
+		for _, member := range members {
+			if _, nested := member.Adapter().(interface{ Proxies() []constant.Proxy }); nested || seen[member.Name()] {
+				continue
+			}
+			seen[member.Name()] = true
+			nodes = append(nodes, member)
+		}
+	}
+	return nodes
 }
 
 func groupProxies(proxy constant.Proxy) []constant.Proxy {
