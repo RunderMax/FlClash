@@ -25,7 +25,7 @@ const (
 	autoSpeedBytes    = 8 * 1000 * 1000
 	autoSpeedEvery    = 30 * time.Minute
 	slowRate          = 500 * 1000
-	slowRateGood      = 150 * 1000
+	slowRateGood      = 100 * 1000
 
 	speedKeep    = time.Hour
 	speedKeepAll = 2 * time.Hour
