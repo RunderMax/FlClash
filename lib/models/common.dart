@@ -573,6 +573,9 @@ abstract class Group with _$Group {
     String? testUrl,
     @Default('') String icon,
     required String name,
+
+    /// Set by the Core on the group the profile's last rule sends traffic to.
+    @Default(false) bool entry,
   }) = _Group;
 
   factory Group.fromJson(Map<String, Object?> json) => _$GroupFromJson(json);

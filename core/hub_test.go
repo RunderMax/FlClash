@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/metacubex/mihomo/rules/common"
 	"net"
 	"net/url"
 	"os"
@@ -1053,7 +1054,7 @@ func TestHandleGetProxiesSeesAProviderUpdate(t *testing.T) {
 func TestProxyViewKeepsWhatTheHostReads(t *testing.T) {
 	encode := func(proxy constant.Proxy) map[string]any {
 		t.Helper()
-		data, err := json.Marshal(proxyView(proxy))
+		data, err := json.Marshal(proxyView(proxy, false))
 		if err != nil {
 			t.Fatalf("marshal %s: %v", proxy.Name(), err)
 		}
@@ -1126,7 +1127,7 @@ func TestProxyViewHidesOnlyTheBuiltInGlobal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewSelector: %v", err)
 		}
-		data, err := json.Marshal(proxyView(adapter.NewProxy(selector)))
+		data, err := json.Marshal(proxyView(adapter.NewProxy(selector), false))
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
@@ -1180,5 +1181,46 @@ func TestDumpRuleSetRejectsText(t *testing.T) {
 	}
 	if _, err := handleDumpRuleSet(PathParams{Path: path}); err == nil {
 		t.Fatal("dumping a text rule set succeeded")
+	}
+}
+
+func TestTheGroupTheLastRuleSendsToIsMarkedAsTheEntry(t *testing.T) {
+	withCurrentConfig(t, &config.Config{Rules: []constant.Rule{
+		common.NewMatch("Early"), common.NewMatch("Main"),
+	}})
+	entry := func(name string) any {
+		members := []constant.Proxy{namedProxy("a")}
+		pd, err := provider.NewCompatibleProvider(name+"-provider", members, provider.NewHealthCheck(members, "", 0, 0, true, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		selector, err := outboundgroup.NewSelector(
+			outboundgroup.GroupCommonOption{Name: name}, outboundgroup.SelectorOption{},
+			namedProxy("COMPATIBLE"), []cp.ProxyProvider{pd},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(proxyView(adapter.NewProxy(selector), name == matchTarget()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view map[string]any
+		if err := json.Unmarshal(data, &view); err != nil {
+			t.Fatal(err)
+		}
+		return view["entry"]
+	}
+
+	if entry("Main") != true || entry("Info") != nil {
+		t.Errorf("entry: Main = %v, Info = %v; want only the group the last rule names", entry("Main"), entry("Info"))
+	}
+}
+
+func TestNoGroupIsTheEntryWithoutAConfig(t *testing.T) {
+	withCurrentConfig(t, nil)
+
+	if got := matchTarget(); got != "" {
+		t.Errorf("matchTarget = %q, want none", got)
 	}
 }

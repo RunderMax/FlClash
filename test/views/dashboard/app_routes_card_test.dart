@@ -429,8 +429,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('an app\'s node asks which place it takes while its choice is '
-      'automatic', (tester) async {
+  testWidgets('tapping an app\'s node ends its automatic choice', (
+    tester,
+  ) async {
     const video = 'com.example.video';
     container.read(packagesProvider.notifier).value = _packages;
     container.read(groupsProvider.notifier).value = _groups;
@@ -444,19 +445,16 @@ void main() {
     await tester.tap(find.text('Video'));
     await tester.pumpAndSettle();
     expect(find.text('Main'), findsOneWidget);
-    expect(find.text('Backup 1'), findsOneWidget);
 
     await tester.ensureVisible(find.text('US-01').last);
     await tester.tap(find.text('US-01').last);
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(find.text('Main'), findsNWidgets(2));
 
-    await tester.tap(find.text('Main').last);
-    await tester.pumpAndSettle();
+    expect(config().slothAppAuto, isEmpty);
     expect(config().slothAppPicks, {
-      video: ['US-01', 'JP-01'],
+      video: ['JP-01', 'US-01'],
     });
+    expect(find.text('Main'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

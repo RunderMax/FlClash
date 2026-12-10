@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
-import 'package:fl_clash/common/app_routes.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/pick_entry.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/ip_quality/labels.dart';
 import 'package:fl_clash/models/models.dart';
@@ -43,21 +43,6 @@ List<String> nodeNamesOf(List<Group> groups) {
   }.toList();
 }
 
-bool _offersPicks(Group group) =>
-    group.type == GroupType.Selector &&
-    !group.name.startsWith(appPicksGroupPrefix) &&
-    group.all.any((proxy) => proxy.name == slothPicksGroup);
-
-/// mihomo's own GLOBAL lists every group, the picks among them, yet traffic
-/// enters it only in global mode.
-bool _isBuiltInGlobal(Group group) =>
-    group.name == GroupName.GLOBAL.name && group.hidden == true;
-
-/// The select group the Core offered the picks group in.
-Group? _hostGroup(List<Group> groups) => groups.firstWhereOrNull(
-  (group) => !_isBuiltInGlobal(group) && _offersPicks(group),
-);
-
 /// The groups a pick is chosen in to carry traffic in [mode]: rules send it to
 /// any select group, so each one leading to a proxy now is taken.
 @visibleForTesting
@@ -66,7 +51,7 @@ List<Group> pickEntryGroups(
   Mode mode, [
   Map<String, String> selectedMap = const {},
 ]) {
-  final host = _hostGroup(groups);
+  final host = pickHostGroup(groups);
   final types = {
     for (final group in groups)
       for (final proxy in group.all) proxy.name: proxy.type,
@@ -83,16 +68,16 @@ List<Group> pickEntryGroups(
 
   return [
     for (final group in groups)
-      if (_offersPicks(group) &&
-          (mode == Mode.global || !_isBuiltInGlobal(group)) &&
-          (group == host || _isBuiltInGlobal(group) || proxied(group)))
+      if (offersPicks(group) &&
+          (mode == Mode.global || !isBuiltInGlobal(group)) &&
+          (group == host || isBuiltInGlobal(group) || proxied(group)))
         group,
   ];
 }
 
 /// Where traffic enters the proxies before any request has shown it.
 String? _entryOf(List<Group> groups, Mode mode) =>
-    mode == Mode.global ? GroupName.GLOBAL.name : _hostGroup(groups)?.name;
+    mode == Mode.global ? GroupName.GLOBAL.name : pickHostGroup(groups)?.name;
 
 /// The nodes traffic goes through now: what each group recent traffic entered
 /// has chosen at present, so a switch shows at once, and nodes rules name
@@ -121,59 +106,9 @@ Set<String> _inUse(
   };
 }
 
-/// [picks] with [name] moved to [index], the rest keeping their order: the
-/// first is the main line and the others stand by in turn.
-List<String> placedAt(List<String> picks, String name, int index) {
-  if (!picks.contains(name)) return picks;
-  final rest = [
-    for (final pick in picks)
-      if (pick != name) pick,
-  ];
-  return rest..insert(index.clamp(0, rest.length), name);
-}
-
 String _roleLabel(BuildContext context, int index) => index == 0
     ? context.appLocalizations.pickRoleMain
     : context.appLocalizations.pickRoleBackup(index);
-
-/// Asks which place [name] takes among [count] picks, [current] being its own.
-class PickRoleSheet extends StatelessWidget {
-  const PickRoleSheet({
-    super.key,
-    required this.name,
-    required this.count,
-    required this.current,
-  });
-
-  final String name;
-  final int count;
-  final int current;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      title: name,
-      body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
-          top: context.contentTopPadding,
-          bottom: 20 + context.bottomInset,
-        ),
-        children: [
-          for (var index = 0; index < count; index++)
-            ItemPositionProvider(
-              position: ItemPosition.get(index, count),
-              child: DecorationListItem(
-                title: Text(_roleLabel(context, index)),
-                isSelected: index == current,
-                trailing: index == current ? const SelectionCheck() : null,
-                onPressed: () => Navigator.of(context).pop(index),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
 
 typedef _Pick = ({
   String name,
@@ -314,31 +249,18 @@ mixin _PickProbes<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
 class _FastestNodesCardState extends ConsumerState<FastestNodesCard>
     with _PickProbes {
-  /// While the choice is automatic, a tap makes the node the main line.
+  /// A tap is the user's own choice of line, so the automatic one lets go.
   Future<void> _select(String name) async {
-    final config = ref.read(patchClashConfigProvider);
-    if (config.slothPickAuto) {
-      final picks = config.slothPicks;
-      final index = await showSheet<int>(
-        context: context,
-        builder: (_) => PickRoleSheet(
-          name: name,
-          count: picks.length,
-          current: picks.indexOf(name),
-        ),
-      );
-      if (index != null) {
-        ref
-            .read(patchClashConfigProvider.notifier)
-            .update(
-              (state) => state.copyWith(
-                slothPicks: placedAt(state.slothPicks, name, index),
-              ),
-            );
-      }
-      return;
-    }
     final actions = ref.read(proxiesActionProvider.notifier);
+    if (ref.read(patchClashConfigProvider).slothPickAuto) {
+      ref
+          .read(profilesActionProvider.notifier)
+          .updateCurrentSelectedMap(slothPicksGroup, name);
+      ref
+          .read(patchClashConfigProvider.notifier)
+          .update((state) => state.copyWith(slothPickAuto: false));
+      await ref.read(setupActionProvider.notifier).applyProfile(silence: true);
+    }
     await actions.changeProxy(groupName: slothPicksGroup, proxyName: name);
     await _enterPicks();
   }
@@ -409,16 +331,19 @@ class _FastestNodesCardState extends ConsumerState<FastestNodesCard>
     final sort = ref.watch(
       appSettingProvider.select((state) => state.pickSort),
     );
-    final auto = ref.watch(
-      patchClashConfigProvider.select((state) => state.slothPickAuto),
-    );
     final groups = ref.watch(groupsProvider);
     final mode = ref.watch(
       patchClashConfigProvider.select((state) => state.mode),
     );
+    final selectedMap = ref.watch(selectedMapProvider);
+    final auto =
+        ref.watch(
+          patchClashConfigProvider.select((state) => state.slothPickAuto),
+        ) &&
+        (picksCarryTraffic(groups, mode, selectedMap) ?? true);
     final inUse = _inUse(
       groups,
-      ref.watch(selectedMapProvider),
+      selectedMap,
       ref.watch(pickRoutesStateProvider),
       _entryOf(groups, mode),
     );
@@ -703,7 +628,7 @@ class AppPickNodes extends ConsumerStatefulWidget {
   final List<String> names;
   final String? current;
   final bool auto;
-  final void Function(String name, int index) onSelect;
+  final void Function(String name) onSelect;
 
   @override
   ConsumerState<AppPickNodes> createState() => _AppPickNodesState();
@@ -741,7 +666,7 @@ class _AppPickNodesState extends ConsumerState<AppPickNodes> with _PickProbes {
             pick: _pickOf(name, speeds),
             role: widget.auto ? _roleLabel(context, index) : null,
             selected: name == widget.current,
-            onTap: () => widget.onSelect(name, index),
+            onTap: () => widget.onSelect(name),
           ),
       ],
     );
