@@ -75,7 +75,6 @@ type steerer struct {
 	moved    map[string]time.Time
 	asked    map[string]time.Time
 	backupAt time.Time
-	lead     map[string]string
 	gen      uint64
 	started  bool
 	poke     chan struct{}
@@ -93,31 +92,22 @@ func (s *steerer) prepare(proxies map[string]constant.Proxy) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for name, pin := range s.pinned {
-		line, ok := adapterAs[*outboundgroup.Selector](proxies[lineOf(name)])
-		if !ok {
-			continue
+		if line, ok := adapterAs[*outboundgroup.Selector](proxies[lineOf(name)]); ok {
+			_ = line.Set(pin)
 		}
-		members := line.GetProxies(false)
-		if len(members) == 0 || members[0].Name() != s.lead[name] {
-			continue
-		}
-		_ = line.Set(pin)
 	}
 }
 
 func (s *steerer) reset(proxies map[string]constant.Proxy) {
 	names := autoPickGroups(proxies)
 	s.mu.Lock()
-	pinned, lead := map[string]string{}, map[string]string{}
+	pinned := map[string]string{}
 	for _, name := range names {
-		if _, members := lineMembers(name); len(members) > 0 {
-			lead[name] = members[0].Name()
-		}
-		if pin, ok := s.pinned[name]; ok && lead[name] == s.lead[name] {
+		if pin, ok := s.pinned[name]; ok {
 			pinned[name] = pin
 		}
 	}
-	s.groups, s.pinned, s.lead, s.applied = names, pinned, lead, map[string]bool{}
+	s.groups, s.pinned, s.applied = names, pinned, map[string]bool{}
 	if s.bad == nil {
 		s.bad, s.up, s.tested = map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
 		s.rated = map[string]ratedNode{}
@@ -220,6 +210,9 @@ func (s *steerer) steer() {
 		allSlow := everySlow(members, pinned)
 		rate := s.rateDueLocked(name, pinned, now, allSlow)
 		picks, failing := nextPicks(members, url, pinned, health, pickFloor(name), speeds.slow)
+		if pinned == "" {
+			picks = startPicks(members, health, pickFloor(name), lastLines.of(name))
+		}
 		var confirm []string
 		backup := ""
 		if !failing && applied {
@@ -262,6 +255,7 @@ func (s *steerer) steer() {
 		selectMu.Unlock()
 		s.pinned[name] = target
 		s.applied[name] = true
+		lastLines.remember(name, target, purity.exitOf(target))
 		if pinned != "" && target != pinned {
 			s.moved[name] = now
 			s.forgetAheadLocked(name)
@@ -452,7 +446,7 @@ func nextPicks(members []constant.Proxy, url, current string, health map[string]
 			}
 			return 1
 		}
-		return fasterFirst(a, b, health)
+		return steadierFirst(a, b, health)
 	})
 	return picks, failing
 }
@@ -511,7 +505,8 @@ func (s *steerer) fasterLocked(group string, members []constant.Proxy, current s
 		state := health[name]
 		// Asking the level is what looks a node's address up; exitOf only reads it.
 		fit := name != current && state.ok() && passes(purity.levelOf(name), floor) &&
-			purity.exitOf(name) == exit && state.okFor >= returnAfter && !speeds.slow(name)
+			purity.exitOf(name) == exit && state.okFor >= returnAfter && !speeds.slow(name) &&
+			stability.tierOf(name, now) <= stability.tierOf(current, now)
 		faster, byRate := false, false
 		if fit {
 			faster, byRate = clearlyFaster(name, current, health)
@@ -530,7 +525,7 @@ func (s *steerer) fasterLocked(group string, members []constant.Proxy, current s
 	if len(held) == 0 || now.Sub(s.moved[group]) < moveEvery {
 		return "", nil
 	}
-	slices.SortStableFunc(held, func(a, b string) int { return fasterFirst(a, b, health) })
+	slices.SortStableFunc(held, func(a, b string) int { return steadierFirst(a, b, health) })
 	pick = held[0]
 	if !rated[pick] {
 		return pick, nil
@@ -610,21 +605,53 @@ func pickFloor(group string) purityLevel {
 }
 
 func firstClean(members []constant.Proxy, url string, floor purityLevel) string {
-	for _, want := range []purityLevel{purityGood, purityNormal} {
-		if name := firstAt(members, url, want); name != "" && passes(want, floor) {
-			return name
-		}
+	health := map[string]memberHealth{}
+	for _, member := range members {
+		alive, delay := memberCheck(member, url)
+		health[member.Name()] = memberHealth{alive: alive, delay: delay}
+	}
+	if picks := startPicks(members, health, floor, lastLine{}); len(picks) > 0 {
+		return picks[0]
 	}
 	return ""
 }
 
-func firstAt(members []constant.Proxy, url string, level purityLevel) string {
+// A line begins where it last was, else on the address it last left by.
+func startPicks(members []constant.Proxy, health map[string]memberHealth, floor purityLevel, last lastLine) []string {
+	var picks []string
+	levels := map[string]purityLevel{}
 	for _, member := range members {
-		if alive, _ := memberCheck(member, url); alive && purity.levelOf(member.Name()) == level {
-			return member.Name()
+		name := member.Name()
+		level := purity.levelOf(name)
+		if !health[name].alive {
+			continue
+		}
+		// Its address is still being looked up; another must not take its place.
+		if name == last.Node && level == purityUnknown {
+			return nil
+		}
+		if level != purityUnknown && passes(level, floor) {
+			picks, levels[name] = append(picks, name), level
 		}
 	}
-	return ""
+	place := func(name string) int {
+		switch {
+		case name == last.Node:
+			return 0
+		case last.Exit != "" && purity.exitOf(name) == last.Exit:
+			return 1
+		case levels[name] == purityGood:
+			return 2
+		}
+		return 3
+	}
+	slices.SortStableFunc(picks, func(a, b string) int {
+		if byPlace := cmp.Compare(place(a), place(b)); byPlace != 0 {
+			return byPlace
+		}
+		return steadierFirst(a, b, health)
+	})
+	return picks
 }
 
 func urlTestURL(group *outboundgroup.URLTest) string {

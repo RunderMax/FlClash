@@ -57,7 +57,9 @@ func (r *pickRecorder) recordPicks(group string, every time.Duration) {
 		return
 	}
 	r.started = true
-	r.recorded = lastPickSample(filepath.Join(constant.Path.HomeDir(), pickHistoryFile))
+	path := filepath.Join(constant.Path.HomeDir(), pickHistoryFile)
+	stability.load(path, time.Now())
+	r.recorded = lastPickSample(path)
 	go r.run()
 }
 
@@ -113,6 +115,7 @@ func (r *pickRecorder) tick(name string, now time.Time) {
 		}()
 	}
 	wg.Wait()
+	stability.add(samples)
 	path := filepath.Join(constant.Path.HomeDir(), pickHistoryFile)
 	if err := appendPickSamples(path, samples); err != nil {
 		logError("pick history write failed: %v", err)

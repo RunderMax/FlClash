@@ -1176,9 +1176,7 @@
   "pureAllowNormalDesc": "データセンター回線も使えます。リスクありと未確認は引き続き遮断",
   "appPickNodes": "このアプリのノード",
   "autoSwitch": "自動で切り替え",
-  "autoSwitchDesc": "メイン回線から開始。切断や低速時は同じ出口 IP で最速の回線に切り替えます",
-  "pickRoleMain": "メイン",
-  "pickRoleBackup": "予備 {index}",
+  "autoSwitchDesc": "最も安定して速い回線を自動で選び、同じ出口 IP 内でのみ切り替えます",
   "appRoutePicksDesc": "いくつかノードを選び、カードをタップして切り替え",
   "appRoutePicksCount": "{count} 個のノード",
   "guardStopped": "遮断中"
