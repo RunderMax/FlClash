@@ -9945,28 +9945,13 @@ class AppLocalizations {
     );
   }
 
-  /// `Starts on the main line; a failed or slow one is left for the fastest on the same exit IP`
+  /// `Picks the steadiest, fastest line and only moves within the same exit IP`
   String get autoSwitchDesc {
     return Intl.message(
-      'Starts on the main line; a failed or slow one is left for the fastest on the same exit IP',
+      'Picks the steadiest, fastest line and only moves within the same exit IP',
       name: 'autoSwitchDesc',
       desc: '',
       args: [],
-    );
-  }
-
-  /// `Main`
-  String get pickRoleMain {
-    return Intl.message('Main', name: 'pickRoleMain', desc: '', args: []);
-  }
-
-  /// `Backup {index}`
-  String pickRoleBackup(Object index) {
-    return Intl.message(
-      'Backup $index',
-      name: 'pickRoleBackup',
-      desc: '',
-      args: [index],
     );
   }
 

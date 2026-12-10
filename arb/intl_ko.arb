@@ -1176,9 +1176,7 @@
   "pureAllowNormalDesc": "데이터센터 회선도 사용, 위험·미확인 노드는 계속 차단",
   "appPickNodes": "이 앱의 노드",
   "autoSwitch": "자동 전환",
-  "autoSwitchDesc": "주 회선에서 시작하고, 끊기거나 느리면 같은 출구 IP에서 가장 빠른 회선으로 바꿉니다",
-  "pickRoleMain": "주 회선",
-  "pickRoleBackup": "예비 {index}",
+  "autoSwitchDesc": "가장 안정적이고 빠른 회선을 자동으로 고르고, 같은 출구 IP 안에서만 바꿉니다",
   "appRoutePicksDesc": "노드 몇 개를 골라 카드에서 탭으로 바꿔요",
   "appRoutePicksCount": "{count, plural, other{노드 {count}개}}",
   "guardStopped": "차단됨"

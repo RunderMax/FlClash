@@ -38,6 +38,10 @@ func useTestPurity(t *testing.T) *testPurity {
 		ips:   map[string]ipVerdict{},
 		asked: map[string]int{},
 	}
+	previousLines, previousStability := lastLines, stability
+	lastLines = &lastLineBook{}
+	stability = &stabilityBook{samples: map[string][]pickSample{}}
+	t.Cleanup(func() { lastLines, stability = previousLines, previousStability })
 	previousBook, previousSave := purity, puritySave
 	previousExit, previousVerdict, previousChanged := lookupNodeExit, lookupIpVerdict, purityChanged
 	purity, puritySave = test.book, 10*time.Millisecond

@@ -1176,9 +1176,7 @@
   "pureAllowNormalDesc": "Las líneas de centro de datos también sirven; las de riesgo y sin comprobar siguen cortadas",
   "appPickNodes": "Nodos de esta aplicación",
   "autoSwitch": "Cambiar automáticamente",
-  "autoSwitchDesc": "Empieza en la línea principal; si falla o va lenta, la más rápida con la misma IP de salida",
-  "pickRoleMain": "Principal",
-  "pickRoleBackup": "Reserva {index}",
+  "autoSwitchDesc": "Elige la línea más estable y rápida y solo cambia dentro de la misma IP de salida",
   "appRoutePicksDesc": "Elige algunos nodos y cámbialos con un toque en la tarjeta",
   "appRoutePicksCount": "{count, plural, =1{1 nodo} other{{count} nodos}}",
   "guardStopped": "Bloqueado"

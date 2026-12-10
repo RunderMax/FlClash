@@ -60,7 +60,7 @@ func pickWith(members []constant.Proxy, url, current string, downFor time.Durati
 	return nextPick(members, url, current, health, floor, func(string) bool { return false })
 }
 
-func TestNextPickStartsOnTheFirstCleanLiveMember(t *testing.T) {
+func TestNextPickStartsOnTheBestCleanLiveMember(t *testing.T) {
 	test := useTestPurity(t)
 	for node, kind := range map[string]string{"slow": "residential", "fast": "mobile", "dc": "hosting", "dead": "business"} {
 		test.know(node, node+"-ip", time.Minute, ipVerdict{Type: kind})
@@ -72,8 +72,8 @@ func TestNextPickStartsOnTheFirstCleanLiveMember(t *testing.T) {
 		stubMember{name: "dead", delay: 10, dead: true},
 	)
 
-	if got := pickWith(group, "", "", 0, nil, purityGood); got != "slow" {
-		t.Errorf("picked %q, want the first clean one, the main line", got)
+	if got := pickWith(group, "", "", 0, nil, purityGood); got != "fast" {
+		t.Errorf("picked %q, want the quickest clean one that is up, whatever its place", got)
 	}
 	if got := pickWith(members(stubMember{name: "dc"}), "", "", 0, nil, purityGood); got != "" {
 		t.Errorf("picked %q, want the choice left to url-test", got)
@@ -554,17 +554,10 @@ rules:
 		t.Fatalf("line = %v, want a fresh one on its first member", line)
 	}
 
-	s := &steerer{pinned: map[string]string{slothPickGroup: "b"}, lead: map[string]string{slothPickGroup: "a"}}
+	s := &steerer{pinned: map[string]string{slothPickGroup: "b"}}
 	s.prepare(cfg.Proxies)
 	if got := line.Now(); got != "b" {
 		t.Errorf("line on %q before it takes traffic, want the node in use", got)
-	}
-
-	s = &steerer{pinned: map[string]string{slothPickGroup: "b"}, lead: map[string]string{slothPickGroup: "b"}}
-	_ = line.Set("a")
-	s.prepare(cfg.Proxies)
-	if got := line.Now(); got != "a" {
-		t.Errorf("line on %q, want the new main line left to be taken up", got)
 	}
 }
 

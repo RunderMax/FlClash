@@ -444,8 +444,6 @@ void main() {
 
     await tester.tap(find.text('Video'));
     await tester.pumpAndSettle();
-    expect(find.text('Main'), findsOneWidget);
-
     await tester.ensureVisible(find.text('US-01').last);
     await tester.tap(find.text('US-01').last);
     await tester.pumpAndSettle();
@@ -454,7 +452,6 @@ void main() {
     expect(config().slothAppPicks, {
       video: ['JP-01', 'US-01'],
     });
-    expect(find.text('Main'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

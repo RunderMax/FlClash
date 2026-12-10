@@ -106,10 +106,6 @@ Set<String> _inUse(
   };
 }
 
-String _roleLabel(BuildContext context, int index) => index == 0
-    ? context.appLocalizations.pickRoleMain
-    : context.appLocalizations.pickRoleBackup(index);
-
 typedef _Pick = ({
   String name,
   int? delay,
@@ -448,10 +444,6 @@ class _FastestNodesCardState extends ConsumerState<FastestNodesCard>
             for (final pick in picks) ...[
               _PickTile(
                 pick: pick,
-                role: switch (auto ? names.indexOf(pick.name) : -1) {
-                  < 0 => null,
-                  final index => _roleLabel(context, index),
-                },
                 selected: inUse.contains(pick.name),
                 onTap: () => _select(pick.name),
               ),
@@ -497,13 +489,11 @@ String _rateLabel(int bytesPerSecond) {
 class _PickTile extends StatelessWidget {
   const _PickTile({
     required this.pick,
-    required this.role,
     required this.selected,
     required this.onTap,
   });
 
   final _Pick pick;
-  final String? role;
   final bool selected;
   final VoidCallback onTap;
 
@@ -551,9 +541,9 @@ class _PickTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (role case final role?)
+                  if (selected)
                     Text(
-                      role,
+                      appLocalizations.pickInUse,
                       style: AppTextStyle.caption1
                           .of(context, emphasized: true)
                           .copyWith(color: colorScheme.primary),
@@ -621,13 +611,11 @@ class AppPickNodes extends ConsumerStatefulWidget {
     super.key,
     required this.names,
     required this.current,
-    required this.auto,
     required this.onSelect,
   });
 
   final List<String> names;
   final String? current;
-  final bool auto;
   final void Function(String name) onSelect;
 
   @override
@@ -661,10 +649,9 @@ class _AppPickNodesState extends ConsumerState<AppPickNodes> with _PickProbes {
             ),
           ],
         ),
-        for (final (index, name) in names.indexed)
+        for (final name in names)
           _PickTile(
             pick: _pickOf(name, speeds),
-            role: widget.auto ? _roleLabel(context, index) : null,
             selected: name == widget.current,
             onTap: () => widget.onSelect(name),
           ),

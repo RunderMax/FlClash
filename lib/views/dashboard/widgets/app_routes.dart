@@ -1502,7 +1502,6 @@ class _TargetsPageState extends ConsumerState<_TargetsPage> {
                               ref,
                               appPicksGroupOf(packageName),
                             ),
-                            auto: auto,
                             onSelect: _selectPick,
                           ),
                         ),
